@@ -16,6 +16,7 @@ namespace app\command\message;
 
 use app\command\BaseCommand;
 use core\business\message\MessageDataSync;
+use core\communication\template\MessageTemplateFacade;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
@@ -86,6 +87,12 @@ class MigrateMessageCommand extends BaseCommand
             InputOption::VALUE_NONE,
             '清空重导：清空本来源消息数据后重新导入（仅影响本来源）'
         );
+        $this->addOption(
+            'force-seed',
+            null,
+            InputOption::VALUE_NONE,
+            '强制覆盖后台已修改的种子模板并清除留痕（仅与 --sync/--full 配合）'
+        );
     }
 
     public function __invoke(InputInterface $input, OutputInterface $output): int
@@ -93,13 +100,19 @@ class MigrateMessageCommand extends BaseCommand
         $io     = new SymfonyStyle($input, $output);
         $sync   = $input->getOption('sync');
         $full   = $input->getOption('full');
-        $all    = $input->getOption('all');
-        $plugin = $input->getArgument('plugin');
+        $all      = $input->getOption('all');
+        $forceSeed = (bool)$input->getOption('force-seed');
+        $plugin   = $input->getArgument('plugin');
 
         $io->title('Message Data Migration');
 
         if ($sync && $full) {
             $io->error('--sync 和 --full 互斥，请只选择其中一种模式。');
+            return Command::FAILURE;
+        }
+
+        if ($forceSeed && !$sync && !$full) {
+            $io->error('--force-seed 仅可与 --sync 或 --full 配合使用。');
             return Command::FAILURE;
         }
 
@@ -110,7 +123,7 @@ class MigrateMessageCommand extends BaseCommand
         };
 
         if ($mode !== MessageDataSync::MODE_INCREMENT) {
-            $this->confirmDestructive($io, $input, $mode);
+            $this->confirmDestructive($io, $input, $mode, $forceSeed);
         }
 
         $targets = $this->buildTargets($all, $plugin);
@@ -136,15 +149,20 @@ class MigrateMessageCommand extends BaseCommand
                 continue;
             }
 
-            $stat = (new MessageDataSync($target['source']))->sync($categories, $mode);
+            $stat = (new MessageDataSync($target['source'], $forceSeed))->sync($categories, $mode);
 
             $io->success(sprintf(
-                '完成：新增 %d，更新 %d，跳过 %d，删除 %d',
+                '完成：新增 %d，更新 %d，跳过 %d，删除 %d，冲突 %d',
                 $stat['created'],
                 $stat['updated'],
                 $stat['skipped'],
-                $stat['deleted']
+                $stat['deleted'],
+                $stat['conflict']
             ));
+        }
+
+        if ($mode !== MessageDataSync::MODE_INCREMENT) {
+            MessageTemplateFacade::clearCache();
         }
 
         return $overallResult;
@@ -153,10 +171,14 @@ class MigrateMessageCommand extends BaseCommand
     /**
      * 危险操作确认
      */
-    private function confirmDestructive(SymfonyStyle $io, InputInterface $input, string $mode): void
+    private function confirmDestructive(SymfonyStyle $io, InputInterface $input, string $mode, bool $forceSeed = false): void
     {
         if (!$input->isInteractive()) {
             return;
+        }
+
+        if ($forceSeed) {
+            $io->caution('⚠ --force-seed 将覆盖后台已修改的种子模板并清除留痕！');
         }
 
         if ($mode === MessageDataSync::MODE_SYNC) {

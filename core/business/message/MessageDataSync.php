@@ -19,6 +19,7 @@ use app\model\content\message\Definition;
 use app\model\content\message\DefinitionRel;
 use app\model\content\message\Template;
 use core\io\uuid\Snowflake;
+use core\infrastructure\logger\Logger;
 
 /**
  * 消息分类/定义/模板数据同步
@@ -29,7 +30,7 @@ use core\io\uuid\Snowflake;
  * 幂等键：
  *   - 分类   source + key
  *   - 定义   category_id + key
- *   - 模板   type + key（模板全局共享，创建后归属不变）
+ *   - 模板   source + type + key（同一 code 允许框架/插件/后台来源共存）
  *
  * 三种模式：
  *   - increment：仅补插文件中存在、数据库中缺失的（不更新、不删除）
@@ -45,8 +46,10 @@ class MessageDataSync
     /**
      * @param string $source 数据来源标识: system / plugin:{name}
      */
-    public function __construct(private readonly string $source = 'system')
-    {
+    public function __construct(
+        private readonly string $source = 'system',
+        private readonly bool $forceSeed = false
+    ) {
         if ($this->source === '') {
             throw new \InvalidArgumentException('消息数据来源标识不能为空');
         }
@@ -62,11 +65,11 @@ class MessageDataSync
      *
      * @param array  $categories require 后的分类数组
      * @param string $mode       self::MODE_*
-     * @return array{created:int,updated:int,skipped:int,deleted:int}
+     * @return array{created:int,updated:int,skipped:int,deleted:int,conflict:int}
      */
     public function sync(array $categories, string $mode = self::MODE_INCREMENT): array
     {
-        $stat = ['created' => 0, 'updated' => 0, 'skipped' => 0, 'deleted' => 0];
+        $stat = ['created' => 0, 'updated' => 0, 'skipped' => 0, 'deleted' => 0, 'conflict' => 0];
 
         if ($mode === self::MODE_FULL) {
             $stat['deleted'] = $this->purge();
@@ -163,15 +166,33 @@ class MessageDataSync
                     }
 
                     $type      = $tpl['type'] ?? 'system';
-                    $template  = Template::where('type', $type)->where('key', $tplKey)->first();
+                    $template  = Template::where('source', $this->source)
+                        ->where('type', $type)
+                        ->where('key', $tplKey)
+                        ->first();
                     $tplFields = $this->pick($tpl, [
-                        'template_id', 'title', 'content_template', 'button_template',
+                        'template_id', 'title', 'content_template', 'payload_template', 'button_template',
                         'url', 'uni_url', 'webhook_url', 'image', 'enabled', 'push_rule', 'minute',
                     ]);
 
                     if ($template) {
-                        if ($updateAble && $tplFields) {
+                        $modified = (int)($template->is_modified ?? 0) === 1;
+                        if ($modified && !$this->forceSeed) {
+                            Logger::warning('MessageDataSync: 跳过后台已修改的种子模板', [
+                                'source'      => $this->source,
+                                'type'        => $type,
+                                'key'         => $tplKey,
+                                'template_id' => $template->id,
+                            ]);
+                            $stat['conflict']++;
+                            $stat['skipped']++;
+                        } elseif ($updateAble && $tplFields) {
                             $template->fill($tplFields);
+                            if ($this->forceSeed && $modified) {
+                                $template->is_modified  = 0;
+                                $template->modified_by  = null;
+                                $template->seed_snapshot = null;
+                            }
                             $template->updated_at = $now;
                             $template->save();
                             $stat['updated']++;
@@ -180,14 +201,15 @@ class MessageDataSync
                         }
                     } else {
                         $template = Template::create(array_merge([
-                            'id'         => Snowflake::generate(),
-                            'type'       => $type,
-                            'key'        => $tplKey,
-                            'is_system'  => 1,
-                            'source'     => $this->source,
-                            'enabled'    => 1,
-                            'created_at' => $now,
-                            'updated_at' => $now,
+                            'id'          => Snowflake::generate(),
+                            'type'        => $type,
+                            'key'         => $tplKey,
+                            'is_system'   => 1,
+                            'source'      => $this->source,
+                            'is_modified' => 0,
+                            'enabled'     => 1,
+                            'created_at'  => $now,
+                            'updated_at'  => $now,
                         ], $tplFields));
                         $stat['created']++;
                     }
@@ -216,7 +238,7 @@ class MessageDataSync
     public function purge(): int
     {
         $definitionIds = Definition::where('source', $this->source)->pluck('id')->all();
-        $templateIds   = Template::where('source', $this->source)->pluck('id')->all();
+        $templateIds   = $this->sourceTemplateQuery()->pluck('id')->all();
         $categoryIds   = Category::where('source', $this->source)->pluck('id')->all();
 
         $deleted = $this->deleteRelations($definitionIds, $templateIds);
@@ -247,7 +269,7 @@ class MessageDataSync
         $definitionIds = Definition::where('source', $this->source)
             ->whereNotIn('id', $keepDefIds ?: [0])
             ->pluck('id')->all();
-        $templateIds = Template::where('source', $this->source)
+        $templateIds = $this->sourceTemplateQuery()
             ->whereNotIn('id', $keepTplIds ?: [0])
             ->pluck('id')->all();
         $categoryIds = Category::where('source', $this->source)
@@ -284,6 +306,20 @@ class MessageDataSync
         }
 
         return $deleted;
+    }
+
+    /**
+     * 当前来源的模板查询；默认保护后台已修改的种子模板，forceSeed 时不做保护
+     */
+    private function sourceTemplateQuery(): \Illuminate\Database\Eloquent\Builder
+    {
+        $query = Template::where('source', $this->source);
+        if (!$this->forceSeed) {
+            $query->where(function ($q) {
+                $q->whereNull('is_modified')->orWhere('is_modified', 0);
+            });
+        }
+        return $query;
     }
 
     /**
