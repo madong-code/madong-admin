@@ -17,6 +17,7 @@ use app\api\controller\Base;
 use app\api\validate\auth\LoginValidate;
 use app\api\validate\auth\RegisterValidate;
 use app\service\api\auth\AuthService;
+use app\service\api\auth\ThirdPartyAuthService;
 use core\security\captcha\Captcha;
 use core\foundation\tool\Json;
 use Exception;
@@ -34,9 +35,12 @@ use Webman\Http\Response;
 #[OA\Tag(name: '认证模块')]
 final class AuthController extends Base
 {
-    public function __construct(AuthService $service)
+    protected ?ThirdPartyAuthService $thirdPartyService = null;
+
+    public function __construct(AuthService $service, ThirdPartyAuthService $thirdPartyService)
     {
         $this->service = $service;
+        $this->thirdPartyService = $thirdPartyService;
     }
 
     #[OA\Post(
@@ -271,11 +275,13 @@ final class AuthController extends Base
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['email', 'captcha_key', 'captcha_code'],
+                required: ['email'],
                 properties: [
                     new OA\Property(property: 'email', description: '邮箱地址', type: 'string'),
-                    new OA\Property(property: 'captcha_key', description: '图片验证码key', type: 'string'),
-                    new OA\Property(property: 'captcha_code', description: '图片验证码', type: 'string'),
+                    new OA\Property(property: 'captcha_key', description: '图片验证码key，reset_password 场景必填', type: 'string'),
+                    new OA\Property(property: 'captcha_code', description: '图片验证码，reset_password 场景必填', type: 'string'),
+                    new OA\Property(property: 'purpose', description: '验证码场景：reset_password 或 third_party_register', type: 'string'),
+                    new OA\Property(property: 'ticket', description: '第三方注册绑定票据，third_party_register 场景必填', type: 'string'),
                 ]
             )
         ),
@@ -289,23 +295,34 @@ final class AuthController extends Base
             $email       = $request->post('email');
             $captchaKey  = $request->post('captcha_key');
             $captchaCode = $request->post('captcha_code');
+            $purpose     = (string) ($request->post('purpose') ?: 'reset_password');
+            $ticket      = (string) ($request->post('ticket') ?: '');
+            if (!in_array($purpose, ['reset_password', 'third_party_register'], true)) {
+                throw new Exception('验证码场景无效', 400);
+            }
+            $scene = $purpose === 'third_party_register' ? 'register' : 'reset_password';
+            if ($scene === 'register') {
+                $this->thirdPartyService->validateRegisterTicket($ticket, $request->header('X-Tenant-Id'));
+            }
 
-            // 图形验证通过后记录标记：10分钟内同邮箱重发可免图形验证（发送频率仍由服务层60秒限制约束）
-            $passKey       = 'email_captcha_ok:' . $email;
-            $captchaPassed = false;
-            if (!empty($captchaKey) && !empty($captchaCode)) {
-                $captchaPassed = (new Captcha())->check($captchaKey, $captchaCode);
-                if ($captchaPassed) {
-                    Redis::setex($passKey, 600, '1');
+            // 第三方注册由服务端票据约束，不再要求图形验证码；忘记密码仍保留图形验证码
+            if ($scene === 'reset_password') {
+                // 图形验证通过后记录标记：10分钟内同邮箱重发可免图形验证（发送频率仍由服务层60秒限制约束）
+                $passKey       = 'email_captcha_ok:' . $email;
+                $captchaPassed = false;
+                if (!empty($captchaKey) && !empty($captchaCode)) {
+                    $captchaPassed = (new Captcha())->check($captchaKey, $captchaCode);
+                    if ($captchaPassed) {
+                        Redis::setex($passKey, 600, '1');
+                    }
+                }
+
+                if (!$captchaPassed && !Redis::get($passKey)) {
+                    throw new Exception(empty($captchaKey) || empty($captchaCode) ? '图片验证码不能为空' : '图片验证码错误', 400);
                 }
             }
 
-            // 首次发送必须通过图形验证；窗口内已验证过的邮箱允许免图形验证重发
-            if (!$captchaPassed && !Redis::get($passKey)) {
-                throw new Exception(empty($captchaKey) || empty($captchaCode) ? '图片验证码不能为空' : '图片验证码错误', 400);
-            }
-
-            $this->service->sendEmailCode($email);
+            $this->service->sendEmailCode($email, $scene);
             return Json::success('success', []);
         } catch (Exception $e) {
             return Json::fail($e->getMessage());

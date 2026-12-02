@@ -55,9 +55,12 @@ final class WechatController extends Base
     #[AllowAnonymous(requireToken: false, requirePermission: false, description: '公共接口')]
     public function wechatLogin(Request $request): Response
     {
-        $data   = $request->post();
-        $result = $this->service->wechatLogin($data);
-        return json($result);
+        try {
+            $result = $this->service->wechatLogin($request->post());
+            return Json::success($result);
+        } catch (\Throwable $e) {
+            return Json::fail($e->getMessage(), [], $this->errorCode($e));
+        }
     }
 
     #[OA\Post(
@@ -85,9 +88,12 @@ final class WechatController extends Base
     #[AllowAnonymous(requireToken: false, requirePermission: false, description: '公共接口')]
     public function weappLogin(Request $request): Response
     {
-        $data   = $request->post();
-        $result = $this->service->weappLogin($data);
-        return json($result);
+        try {
+            $result = $this->service->weappLogin($request->post());
+            return Json::success($result);
+        } catch (\Throwable $e) {
+            return Json::fail($e->getMessage(), [], $this->errorCode($e));
+        }
     }
 
     #[OA\Post(
@@ -99,8 +105,11 @@ final class WechatController extends Base
     #[AllowAnonymous(requireToken: false, requirePermission: false, description: '公共接口')]
     public function generateWechatQrCode(): Response
     {
-        $result = $this->service->generateWechatQrCode();
-        return Json::success($result);
+        try {
+            return Json::success($this->service->generateWechatQrCode());
+        } catch (\Throwable $e) {
+            return Json::fail($e->getMessage(), [], $this->errorCode($e));
+        }
     }
 
     /**
@@ -123,10 +132,10 @@ final class WechatController extends Base
             if (empty($sceneId)) {
                 return Json::fail('scene_id 不能为空');
             }
-            $result = $this->service->checkWechatScanStatus($sceneId);
-            return Json::success($result['msg'], $result['data']);
-        } catch (\Exception $e) {
-            return Json::fail($e->getMessage());
+            $result = $this->service->checkWechatScanStatus((string) $sceneId, $request->header('X-Tenant-Id'));
+            return Json::success($result);
+        } catch (\Throwable $e) {
+            return Json::fail($e->getMessage(), [], $this->errorCode($e));
         }
     }
 
@@ -142,7 +151,16 @@ final class WechatController extends Base
     #[AllowAnonymous(requireToken: false, requirePermission: false, description: '公共接口')]
     public function checkWechatAvailability(): Response
     {
-        $result = $this->service->checkWechatAvailability();
-        return Json::success('ok', $result);
+        try {
+            return Json::success('ok', $this->service->checkWechatAvailability());
+        } catch (\Throwable $e) {
+            return Json::fail($e->getMessage(), [], $this->errorCode($e));
+        }
+    }
+
+    private function errorCode(\Throwable $e): int
+    {
+        $code = (int) $e->getCode();
+        return $code >= 400 && $code <= 599 ? $code : -1;
     }
 }

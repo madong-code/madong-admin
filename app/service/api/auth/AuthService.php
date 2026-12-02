@@ -34,6 +34,48 @@ class AuthService extends BaseService
         $this->dao = $dao;
     }
     /**
+     * 统一构建前台会员登录结果（更新登录信息 + JWT + 权限码）。
+     * 账密登录、第三方关联登录共用，避免各登录入口返回结构漂移。
+     */
+    public function buildLoginResult(Member $member): array
+    {
+        $this->updateLoginInfo($member);
+        $userInfo = [
+            'id'          => $member->id,
+            'username'    => $member->username,
+            'nickname'    => $member->nickname,
+            'avatar'      => $member->avatar,
+            'phone'       => $member->phone,
+            'email'       => $member->email,
+            'client'      => 'web',
+            'access_exp'  => 7200,
+            'refresh_exp' => 604800,
+        ];
+
+        $jwt      = new JwtToken();
+        $tokenObj = $jwt->generate((string) $member->id, 'api', $userInfo);
+        $token    = [
+            'access_token'  => $tokenObj->accessToken,
+            'refresh_token' => $tokenObj->refreshToken,
+            'expires_in'    => $tokenObj->expiresIn,
+        ];
+
+        return array_merge($token, [
+            'user_info'   => [
+                'id'       => $member->id,
+                'username' => $member->username,
+                'nickname' => $member->nickname,
+                'avatar'   => $member->avatar,
+                'phone'    => $member->phone,
+                'email'    => $member->email,
+                'points'   => $member->points,
+                'balance'  => $member->balance,
+            ],
+            'permissions' => $this->getMemberPermissions($member),
+        ]);
+    }
+
+    /**
      * 用户登录
      *
      * @throws \Exception
@@ -67,35 +109,7 @@ class AuthService extends BaseService
             throw new \Exception('密码错误', 401);
         }
 
-        // 更新登录信息
-        $this->updateLoginInfo($member);
-        $userInfo = [
-            'id'          => $member->id,
-            'username'    => $member->username,
-            'nickname'    => $member->nickname,
-            'avatar'      => $member->avatar,
-            'phone'       => $member->phone,
-            'email'       => $member->email,
-            'client'      => 'web',
-            'access_exp'  => 7200,
-            'refresh_exp' => 604800,
-        ];
-        // 使用新的 JwtToken 生成 token
-        $jwt = new JwtToken();
-        $tokenObj = $jwt->generate((string)$member->id, 'api', $userInfo);
-        $token = [
-            'access_token' => $tokenObj->accessToken,
-            'refresh_token' => $tokenObj->refreshToken,
-            'expires_in' => $tokenObj->expiresIn
-        ];
-
-        // 获取会员权限码
-        $permissions = $this->getMemberPermissions($member);
-
-        return array_merge($token, [
-            'user_info'   => $userInfo,
-            'permissions' => $permissions,
-        ]);
+        return $this->buildLoginResult($member);
     }
 
     public function loginWithMobile(array $data): array
@@ -204,43 +218,7 @@ class AuthService extends BaseService
         ];
         $member = $this->dao->save($memberData);
 
-        // 更新登录信息
-        $this->updateLoginInfo($member);
-        $userInfo = [
-            'id'          => $member->id,
-            'username'    => $member->username,
-            'nickname'    => $member->nickname,
-            'avatar'      => $member->avatar,
-            'phone'       => $member->phone,
-            'email'       => $member->email,
-            'client'      => 'web',
-            'access_exp'  => 7200,
-            'refresh_exp' => 604800,
-        ];
-        // 使用新的 JwtToken 生成 token
-        $jwt = new JwtToken();
-        $tokenObj = $jwt->generate((string)$member->id, 'api', $userInfo);
-        $token = [
-            'access_token' => $tokenObj->accessToken,
-            'refresh_token' => $tokenObj->refreshToken,
-            'expires_in' => $tokenObj->expiresIn
-        ];
-        // 获取会员权限码（新注册用户权限通常为空）
-        $permissions = $this->getMemberPermissions($member);
-
-        return array_merge($token, [
-            'user_info'   => [
-                'id'       => $member->id,
-                'username' => $member->username,
-                'nickname' => $member->nickname,
-                'avatar'   => $member->avatar,
-                'phone'    => $member->phone,
-                'email'    => $member->email,
-                'points'   => $member->points,
-                'balance'  => $member->balance,
-            ],
-            'permissions' => $permissions,
-        ]);
+        return $this->buildLoginResult($member);
     }
 
     /**
@@ -274,6 +252,84 @@ class AuthService extends BaseService
         return [
             'user_id' => $member->id,
         ];
+    }
+
+    /**
+     * 邮箱验证码注册（第三方登录新用户绑定场景）
+     *
+     * 密码随机生成，用户后续可通过邮箱验证码找回/重置密码。
+     *
+     * @throws \Exception
+     */
+    public function registerWithEmail(
+        string $email,
+        string $code,
+        string $nickname = '',
+        string $avatar = ''
+    ): Member {
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new \Exception('邮箱格式不正确', 400);
+        }
+        if ($code === '') {
+            throw new \Exception('邮箱验证码不能为空', 400);
+        }
+
+        $cacheKey   = 'email_code:' . $email;
+        $cachedCode = Redis::get($cacheKey);
+        if (!$cachedCode || $cachedCode !== $code) {
+            throw new \Exception('邮箱验证码错误或已过期', 400);
+        }
+        if ($this->dao->query()->where('email', $email)->exists()) {
+            throw new \Exception('该邮箱已注册', 400);
+        }
+
+        $localPart = explode('@', $email)[0];
+        $member    = $this->dao->save([
+            'username' => 'user_' . substr(md5($email . microtime(true)), 0, 10),
+            'password' => bin2hex(random_bytes(16)),
+            'nickname' => $nickname !== '' ? $nickname : ('用户_' . $localPart),
+            'email'    => $email,
+            'avatar'   => $avatar,
+            'enabled'  => EnabledStatus::ENABLED->value,
+        ]);
+        if (!$member instanceof Member) {
+            throw new \Exception('会员创建失败', 500);
+        }
+
+        Redis::del($cacheKey);
+        return $member;
+    }
+
+    /**
+     * 手机号验证码注册（第三方登录新用户绑定场景）
+     */
+    public function registerWithMobileForThirdParty(
+        string $mobile,
+        string $code,
+        string $nickname = '',
+        string $avatar = ''
+    ): Member {
+        if (!preg_match('/^1[3-9]\d{9}$/', $mobile)) {
+            throw new \Exception('手机号格式不正确', 400);
+        }
+        $this->verifySmsCode($mobile, $code);
+        if ($this->dao->query()->where('phone', $mobile)->exists()) {
+            throw new \Exception('该手机号已注册', 400);
+        }
+
+        $member = $this->dao->save([
+            'username' => 'user_' . substr($mobile, -4),
+            'password' => bin2hex(random_bytes(16)),
+            'nickname' => $nickname !== '' ? $nickname : ('用户_' . substr($mobile, -4)),
+            'phone'    => $mobile,
+            'avatar'   => $avatar,
+            'enabled'  => EnabledStatus::ENABLED->value,
+        ]);
+        if (!$member instanceof Member) {
+            throw new \Exception('会员创建失败', 500);
+        }
+
+        return $member;
     }
 
     /**
@@ -495,17 +551,26 @@ class AuthService extends BaseService
      *
      * @throws \Exception
      */
-    public function sendEmailCode(string $email): void
+    public function sendEmailCode(string $email, string $scene = 'reset_password'): void
     {
         // 验证邮箱格式
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             throw new \Exception('邮箱格式不正确', 400);
         }
 
-        // 检查邮箱是否存在
         $member = $this->dao->query()->where('email', $email)->first();
-        if (!$member) {
-            throw new \Exception('该邮箱未注册', 404);
+        if ($scene === 'register') {
+            // 注册场景只允许未注册邮箱，已注册用户应走“登录并绑定”
+            if ($member) {
+                throw new \Exception('该邮箱已注册，请登录并绑定', 400);
+            }
+            $nickname = explode('@', $email)[0];
+        } else {
+            // 找回密码场景必须指向已注册邮箱
+            if (!$member) {
+                throw new \Exception('该邮箱未注册', 404);
+            }
+            $nickname = (string) ($member->nickname ?: $member->username);
         }
 
         // 检查是否频繁发送
@@ -531,8 +596,8 @@ class AuthService extends BaseService
         $siteName      = $siteConfig['site_name'] ?? 'madong.tech';
 
         // 构建邮件主题和内容
-        $subject = $siteName . '社区找回密码';
-        $content = $this->buildResetPasswordEmailTemplate($code, $member->nickname ?? $member->username);
+        $subject = $siteName . ($scene === 'register' ? '社区注册' : '社区找回密码');
+        $content = $this->buildResetPasswordEmailTemplate($code, $nickname, $scene);
 
         // 发送邮件
         /** @var MailService $mailService */
@@ -548,7 +613,7 @@ class AuthService extends BaseService
      *
      * @return string HTML邮件内容
      */
-    private function buildResetPasswordEmailTemplate(string $code, string $nickname): string
+    private function buildResetPasswordEmailTemplate(string $code, string $nickname, string $scene = 'reset_password'): string
     {
         // 获取系统配置
         $configService = Container::make(ConfigService::class);
@@ -556,13 +621,23 @@ class AuthService extends BaseService
         $siteName      = $siteConfig['site_name'] ?? "madong.tech";
         $year          = date('Y');
 
+        $isRegister  = $scene === 'register';
+        $title       = $isRegister ? '注册验证码' : '密码重置验证码';
+        $heading     = $isRegister ? '注册验证' : '密码重置验证';
+        $messageText = $isRegister
+            ? '您正在注册 <span class="site-name">' . $siteName . '</span> 账户，请使用以下验证码完成邮箱验证：'
+            : '您正在请求重置 <span class="site-name">' . $siteName . '</span> 账户的密码。请使用以下验证码完成身份验证：';
+        $tipsHtml = $isRegister
+            ? '<li>请勿将此验证码透露给任何第三方</li><li>如果您没有发起此请求，请忽略此邮件</li>'
+            : '<li>请勿将此验证码透露给任何第三方</li><li>如果您没有发起此请求，请忽略此邮件</li><li>为了账户安全，建议定期更换密码</li>';
+
         return <<<HTML
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>密码重置验证码</title>
+    <title>{$title}</title>
     <style>
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
@@ -665,12 +740,12 @@ class AuthService extends BaseService
 <body>
     <div class="email-container">
         <div class="email-header">
-            <h1>密码重置验证</h1>
+            <h1>{$heading}</h1>
         </div>
         <div class="email-body">
             <div class="greeting">尊敬的 {$nickname}，</div>
             <div class="message">
-                您正在请求重置 <span class="site-name">{$siteName}</span> 账户的密码。请使用以下验证码完成身份验证：
+                {$messageText}
             </div>
             <div class="code-section">
                 <div class="code-label">验证码</div>
@@ -680,9 +755,7 @@ class AuthService extends BaseService
             <div class="security-tip">
                 <h3>安全提示</h3>
                 <ul>
-                    <li>请勿将此验证码透露给任何第三方</li>
-                    <li>如果您没有发起此请求，请忽略此邮件</li>
-                    <li>为了账户安全，建议定期更换密码</li>
+                    {$tipsHtml}
                 </ul>
             </div>
         </div>
