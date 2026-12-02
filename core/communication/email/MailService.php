@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace core\communication\email;
 
 use app\service\admin\system\config\ConfigService as AdminConfigService;
+use core\communication\template\MessageTemplateFacade;
 use core\foundation\exception\handler\AdminException;
 use PHPMailer\PHPMailer\Exception;
 use PHPMailer\PHPMailer\PHPMailer;
@@ -113,5 +114,32 @@ class MailService
         } catch (Exception $e) {
             return throw new AdminException($e->getMessage());// 发送失败，返回错误信息
         }
+    }
+
+    /**
+     * 基于统一模板机制发送邮件
+     *
+     * $code 为 options['template'] 的兼容快捷参数，非 null 时覆盖 options。
+     */
+    public function sendWithTemplate(string $to, ?string $code, array $vars, array $options = []): true|array
+    {
+        if ($code !== null) {
+            $options['template'] = $code;
+        }
+        if (isset($options['subject'])) {
+            $options['subject'] = (string)$options['subject'];
+        }
+
+        $rendered = MessageTemplateFacade::render('email', $code, $vars, $options);
+        if ($rendered === null) {
+            throw new AdminException('邮件模板未找到');
+        }
+
+        return $this->send(
+            $to,
+            (string)($rendered['subject'] ?? ''),
+            (string)($rendered['content'] ?? ''),
+            (string)($options['from_name'] ?? '')
+        );
     }
 }

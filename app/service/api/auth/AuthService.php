@@ -595,178 +595,31 @@ class AuthService extends BaseService
         $siteConfig    = $configService->config('web_site_setting');
         $siteName      = $siteConfig['site_name'] ?? 'madong.tech';
 
-        // 构建邮件主题和内容
-        $subject = $siteName . ($scene === 'register' ? '社区注册' : '社区找回密码');
-        $content = $this->buildResetPasswordEmailTemplate($code, $nickname, $scene);
+        // 统一模板渲染并发送邮件
+        $isRegister = $scene === 'register';
+        $vars = [
+            'code'             => $code,
+            'nickname'         => $nickname,
+            'site_name'        => $siteName,
+            'scene'            => $scene,
+            'scene_subject'    => $isRegister ? '社区注册' : '社区找回密码',
+            'scene_heading'    => $isRegister ? '注册验证' : '密码重置验证',
+            'year'             => date('Y'),
+            'raw_message_text' => $isRegister
+                ? '您正在注册 <span class="site-name">' . htmlspecialchars($siteName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</span> 账户，请使用以下验证码完成邮箱验证：'
+                : '您正在请求重置 <span class="site-name">' . htmlspecialchars($siteName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</span> 账户的密码。请使用以下验证码完成身份验证：',
+            'raw_tips_html'    => $isRegister
+                ? '<li>请勿将此验证码透露给任何第三方</li><li>如果您没有发起此请求，请忽略此邮件</li>'
+                : '<li>请勿将此验证码透露给任何第三方</li><li>如果您没有发起此请求，请忽略此邮件</li><li>为了账户安全，建议定期更换密码</li>',
+        ];
 
-        // 发送邮件
         /** @var MailService $mailService */
         $mailService = Container::make(MailService::class);
-        $mailService->send($email, $subject, $content);
-    }
-
-    /**
-     * 构建密码重置邮件模板
-     *
-     * @param string $code     验证码
-     * @param string $nickname 用户昵称
-     *
-     * @return string HTML邮件内容
-     */
-    private function buildResetPasswordEmailTemplate(string $code, string $nickname, string $scene = 'reset_password'): string
-    {
-        // 获取系统配置
-        $configService = Container::make(ConfigService::class);
-        $siteConfig    = $configService->config('web_site_setting');
-        $siteName      = $siteConfig['site_name'] ?? "madong.tech";
-        $year          = date('Y');
-
-        $isRegister  = $scene === 'register';
-        $title       = $isRegister ? '注册验证码' : '密码重置验证码';
-        $heading     = $isRegister ? '注册验证' : '密码重置验证';
-        $messageText = $isRegister
-            ? '您正在注册 <span class="site-name">' . $siteName . '</span> 账户，请使用以下验证码完成邮箱验证：'
-            : '您正在请求重置 <span class="site-name">' . $siteName . '</span> 账户的密码。请使用以下验证码完成身份验证：';
-        $tipsHtml = $isRegister
-            ? '<li>请勿将此验证码透露给任何第三方</li><li>如果您没有发起此请求，请忽略此邮件</li>'
-            : '<li>请勿将此验证码透露给任何第三方</li><li>如果您没有发起此请求，请忽略此邮件</li><li>为了账户安全，建议定期更换密码</li>';
-
-        return <<<HTML
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{$title}</title>
-    <style>
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-            line-height: 1.6;
-            color: #333333;
-            background-color: #f5f5f5;
-            margin: 0;
-            padding: 20px;
-        }
-        .email-container {
-            max-width: 600px;
-            margin: 0 auto;
-            background-color: #ffffff;
-            border-radius: 4px;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-            overflow: hidden;
-        }
-        .email-header {
-            background-color: #f8f9fa;
-            padding: 30px 40px;
-            border-bottom: 1px solid #e9ecef;
-        }
-        .email-header h1 {
-            margin: 0;
-            font-size: 20px;
-            font-weight: 600;
-            color: #2c3e50;
-        }
-        .email-body {
-            padding: 40px;
-        }
-        .greeting {
-            font-size: 16px;
-            margin-bottom: 20px;
-            color: #333333;
-        }
-        .message {
-            font-size: 14px;
-            margin-bottom: 30px;
-            line-height: 1.6;
-            color: #555555;
-        }
-        .code-section {
-            background-color: #f8f9fa;
-            border-left: 4px solid #4a90e2;
-            padding: 20px;
-            margin-bottom: 30px;
-            border-radius: 0 4px 4px 0;
-        }
-        .code-label {
-            font-size: 14px;
-            color: #666666;
-            margin-bottom: 10px;
-            font-weight: 500;
-        }
-        .code {
-            font-size: 28px;
-            font-weight: 700;
-            color: #2c3e50;
-            font-family: 'Courier New', monospace;
-            letter-spacing: 2px;
-        }
-        .expiry-notice {
-            font-size: 12px;
-            color: #999999;
-            margin-top: 10px;
-        }
-        .security-tip {
-            background-color: #e8f4f8;
-            padding: 15px;
-            border-radius: 4px;
-            margin-bottom: 30px;
-        }
-        .security-tip h3 {
-            margin: 0 0 10px 0;
-            font-size: 14px;
-            font-weight: 600;
-            color: #2c3e50;
-        }
-        .security-tip ul {
-            margin: 0;
-            padding-left: 20px;
-            font-size: 12px;
-            color: #666666;
-            line-height: 1.5;
-        }
-        .email-footer {
-            background-color: #f8f9fa;
-            padding: 30px 40px;
-            border-top: 1px solid #e9ecef;
-            font-size: 12px;
-            color: #999999;
-        }
-        .site-name {
-            font-weight: 600;
-            color: #4a90e2;
-        }
-    </style>
-</head>
-<body>
-    <div class="email-container">
-        <div class="email-header">
-            <h1>{$heading}</h1>
-        </div>
-        <div class="email-body">
-            <div class="greeting">尊敬的 {$nickname}，</div>
-            <div class="message">
-                {$messageText}
-            </div>
-            <div class="code-section">
-                <div class="code-label">验证码</div>
-                <div class="code">{$code}</div>
-                <div class="expiry-notice">验证码有效期为 5 分钟</div>
-            </div>
-            <div class="security-tip">
-                <h3>安全提示</h3>
-                <ul>
-                    {$tipsHtml}
-                </ul>
-            </div>
-        </div>
-        <div class="email-footer">
-            <p>此邮件由 <span class="site-name">{$siteName}</span> 系统自动发送，请勿直接回复</p>
-            <p>© {$year} {$siteName}. All rights reserved.</p>
-        </div>
-    </div>
-</body>
-</html>
-HTML;
+        $mailService->sendWithTemplate($email, null, $vars, [
+            'template' => 'auth.email_verification',
+            'source'   => 'system',
+            'scene'    => $scene,
+        ]);
     }
 
     /**
