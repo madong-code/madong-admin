@@ -33,6 +33,9 @@ return [
     'adminapi.message.push' => [
         [\app\adminapi\listener\content\MessagePushListener::class, 'handle'],
     ],
+    'communication.template.register' => [
+        [\core\communication\template\listener\FrameworkTemplateListener::class, 'handle'],
+    ],
 
     'plugin.installing' => [],
     'plugin.installed' => [],
