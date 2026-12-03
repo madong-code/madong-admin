@@ -286,6 +286,22 @@ class MemberService extends BaseService
     }
 
     /**
+     * 验证邮箱验证码
+     */
+    private function verifyEmailCode(string $email, string $code): void
+    {
+        $cacheKey   = 'email_code:' . $email;
+        $cachedCode = Redis::get($cacheKey);
+
+        if (!$cachedCode || !hash_equals((string)$cachedCode, $code)) {
+            throw new \Exception('验证码错误或已过期', 400);
+        }
+
+        // 验证成功后删除验证码
+        Redis::del($cacheKey);
+    }
+
+    /**
      * 获取当前用户ID（通过 JWT 解析 token）
      */
     private function getCurrentMemberId(): int
@@ -405,7 +421,7 @@ class MemberService extends BaseService
         }
 
         // 验证邮箱验证码
-        $this->verifySmsCode($data['email'], $data['verify_code']);
+        $this->verifyEmailCode($data['email'], $data['verify_code']);
 
         $memberId = $this->getCurrentMemberId();
         $member   = Member::find($memberId);
@@ -425,5 +441,8 @@ class MemberService extends BaseService
 
         $member->email = $data['email'];
         $member->save();
+
+        // user-info 读取 CurrentMember 缓存，必须清除，否则刷新页面仍显示旧邮箱
+        Container::make(CurrentMember::class)->clearCache($memberId);
     }
 }

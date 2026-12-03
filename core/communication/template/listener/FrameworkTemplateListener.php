@@ -17,9 +17,23 @@ final class FrameworkTemplateListener extends BaseListener
             return;
         }
 
-        $file = dirname(__DIR__, 2) . '/email/templates/verification_code.php';
-        if (is_file($file)) {
-            $event->addTemplate(require $file);
+        $base = dirname(__DIR__, 2);
+        $files = [
+            $base . '/email/templates/verification_code.php',
+            $base . '/email/templates/auth_scenes.php',
+            $base . '/sms/templates/auth_scenes.php',
+        ];
+
+        foreach ($files as $file) {
+            if (!is_file($file)) {
+                continue;
+            }
+            $data = require $file;
+            // 兼容单模板文件与返回模板数组的文件
+            $items = isset($data['channel']) ? [$data] : (array)$data;
+            foreach ($items as $template) {
+                $event->addTemplate($template);
+            }
         }
     }
 }

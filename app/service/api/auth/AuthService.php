@@ -19,10 +19,10 @@ use app\enum\common\EnabledStatus;
 use app\model\member\Member;
 use app\service\api\system\ConfigService;
 use core\foundation\base\BaseService;
-use core\communication\email\MailService;
 use core\security\jwt\JwtToken;
 use support\Container;
 use support\Redis;
+use Webman\RedisQueue\Client;
 
 /**
  * 认证服务
@@ -207,6 +207,16 @@ class AuthService extends BaseService
      */
     public function register(array $data): array
     {
+        if (empty($data['email']) || empty($data['email_code'])) {
+            throw new \Exception('邮箱和邮箱验证码不能为空', 400);
+        }
+
+        $cacheKey   = 'email_code:' . $data['email'];
+        $cachedCode = Redis::get($cacheKey);
+        if (!$cachedCode || $cachedCode !== (string)$data['email_code']) {
+            throw new \Exception('邮箱验证码错误或已过期', 400);
+        }
+
         // 创建用户
         $memberData = [
             'username' => $data['username'],
@@ -217,6 +227,7 @@ class AuthService extends BaseService
             'enabled'  => EnabledStatus::ENABLED->value,
         ];
         $member = $this->dao->save($memberData);
+        Redis::del($cacheKey);
 
         return $this->buildLoginResult($member);
     }
@@ -559,14 +570,14 @@ class AuthService extends BaseService
         }
 
         $member = $this->dao->query()->where('email', $email)->first();
-        if ($scene === 'register') {
-            // 注册场景只允许未注册邮箱，已注册用户应走“登录并绑定”
+        if (in_array($scene, ['register', 'third_party_register', 'update_email'], true)) {
+            // 注册、第三方注册及改绑邮箱场景只允许未注册邮箱
             if ($member) {
                 throw new \Exception('该邮箱已注册，请登录并绑定', 400);
             }
             $nickname = explode('@', $email)[0];
         } else {
-            // 找回密码场景必须指向已注册邮箱
+            // 登录/找回密码场景必须指向已注册邮箱
             if (!$member) {
                 throw new \Exception('该邮箱未注册', 404);
             }
@@ -595,30 +606,21 @@ class AuthService extends BaseService
         $siteConfig    = $configService->config('web_site_setting');
         $siteName      = $siteConfig['site_name'] ?? 'madong.tech';
 
-        // 统一模板渲染并发送邮件
-        $isRegister = $scene === 'register';
+        // 模板正文由注册模板/数据库种子模板提供，服务层只传场景与变量
         $vars = [
-            'code'             => $code,
-            'nickname'         => $nickname,
-            'site_name'        => $siteName,
-            'scene'            => $scene,
-            'scene_subject'    => $isRegister ? '社区注册' : '社区找回密码',
-            'scene_heading'    => $isRegister ? '注册验证' : '密码重置验证',
-            'year'             => date('Y'),
-            'raw_message_text' => $isRegister
-                ? '您正在注册 <span class="site-name">' . htmlspecialchars($siteName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</span> 账户，请使用以下验证码完成邮箱验证：'
-                : '您正在请求重置 <span class="site-name">' . htmlspecialchars($siteName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</span> 账户的密码。请使用以下验证码完成身份验证：',
-            'raw_tips_html'    => $isRegister
-                ? '<li>请勿将此验证码透露给任何第三方</li><li>如果您没有发起此请求，请忽略此邮件</li>'
-                : '<li>请勿将此验证码透露给任何第三方</li><li>如果您没有发起此请求，请忽略此邮件</li><li>为了账户安全，建议定期更换密码</li>',
+            'code'      => $code,
+            'nickname'  => $nickname,
+            'site_name' => $siteName,
+            'year'      => date('Y'),
         ];
 
-        /** @var MailService $mailService */
-        $mailService = Container::make(MailService::class);
-        $mailService->sendWithTemplate($email, null, $vars, [
-            'template' => 'auth.email_verification',
-            'source'   => 'system',
-            'scene'    => $scene,
+        // SMTP 投递可能较慢，交给队列异步发送，避免验证码接口被邮件服务拖超时
+        Client::send('send-email-code', [
+            'email'     => $email,
+            'scene'     => $scene,
+            'nickname'  => $vars['nickname'],
+            'site_name' => $vars['site_name'],
+            'year'      => $vars['year'],
         ]);
     }
 

@@ -139,11 +139,14 @@ final class AuthController extends Base
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
-                required: ['username', 'password'],
+                required: ['username', 'password', 'email', 'email_code', 'captcha_key', 'captcha_code'],
                 properties: [
                     new OA\Property(property: 'username', description: '用户名', type: 'string'),
                     new OA\Property(property: 'password', description: '密码', type: 'string'),
                     new OA\Property(property: 'email', description: '邮箱', type: 'string'),
+                    new OA\Property(property: 'email_code', description: '邮箱验证码', type: 'string'),
+                    new OA\Property(property: 'captcha_key', description: '图形验证码key', type: 'string'),
+                    new OA\Property(property: 'captcha_code', description: '图形验证码', type: 'string'),
                     new OA\Property(property: 'mobile', description: '手机号', type: 'string'),
                     new OA\Property(property: 'pid', description: '推荐人ID', type: 'integer'),
                 ]
@@ -280,7 +283,7 @@ final class AuthController extends Base
                     new OA\Property(property: 'email', description: '邮箱地址', type: 'string'),
                     new OA\Property(property: 'captcha_key', description: '图片验证码key，reset_password 场景必填', type: 'string'),
                     new OA\Property(property: 'captcha_code', description: '图片验证码，reset_password 场景必填', type: 'string'),
-                    new OA\Property(property: 'purpose', description: '验证码场景：reset_password 或 third_party_register', type: 'string'),
+                    new OA\Property(property: 'purpose', description: '验证码场景：register / reset_password / third_party_register / update_email', type: 'string'),
                     new OA\Property(property: 'ticket', description: '第三方注册绑定票据，third_party_register 场景必填', type: 'string'),
                 ]
             )
@@ -297,15 +300,15 @@ final class AuthController extends Base
             $captchaCode = $request->post('captcha_code');
             $purpose     = (string) ($request->post('purpose') ?: 'reset_password');
             $ticket      = (string) ($request->post('ticket') ?: '');
-            if (!in_array($purpose, ['reset_password', 'third_party_register'], true)) {
+            if (!in_array($purpose, ['register', 'reset_password', 'third_party_register', 'update_email'], true)) {
                 throw new Exception('验证码场景无效', 400);
             }
-            $scene = $purpose === 'third_party_register' ? 'register' : 'reset_password';
-            if ($scene === 'register') {
+            $scene = $purpose;
+            if ($scene === 'third_party_register') {
                 $this->thirdPartyService->validateRegisterTicket($ticket, $request->header('X-Tenant-Id'));
             }
 
-            // 第三方注册由服务端票据约束，不再要求图形验证码；忘记密码仍保留图形验证码
+            // 注册场景用邮箱验证码自证；第三方注册由服务端票据约束；仅忘记密码保留图形验证码
             if ($scene === 'reset_password') {
                 // 图形验证通过后记录标记：10分钟内同邮箱重发可免图形验证（发送频率仍由服务层60秒限制约束）
                 $passKey       = 'email_captcha_ok:' . $email;

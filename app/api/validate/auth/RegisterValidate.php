@@ -49,6 +49,7 @@ class RegisterValidate extends BaseValidate
                 'regex:/^1[3-9]\d{9}$/',
                 Rule::unique(Member::class, 'mobile')->ignore($id ?? null, 'id'),
             ],
+            'email_code' => 'required',
         ];
     }
 
@@ -69,13 +70,14 @@ class RegisterValidate extends BaseValidate
         'email.unique'              => '邮箱已存在',
         'mobile.regex'              => '手机号格式不正确',
         'mobile.unique'             => '手机号已存在',
+        'email_code.required'       => '邮箱验证码不能为空',
     ];
 
     /**
      * 验证场景
      */
     protected array $scenes = [
-        'register'       => ['username', 'password', 'email', 'mobile'],
+        'register'       => ['username', 'password', 'email', 'email_code', 'mobile'],
         'quick_register' => ['username', 'password'],
     ];
 }

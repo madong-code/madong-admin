@@ -14,6 +14,8 @@ declare(strict_types=1);
 namespace app\service\api\system;
 
 use app\model\system\config\Config;
+use core\communication\template\exception\TemplateNotFoundException;
+use core\communication\template\MessageTemplateFacade;
 use core\foundation\base\BaseService;
 use support\Redis;
 use Webman\Http\Request;
@@ -117,19 +119,25 @@ class CaptchaService extends BaseService
      */
     private function sendSms(string $mobile, string $code, string $type): void
     {
-        // 这里应该调用短信服务商API
-        // 暂时模拟发送成功
-        $templates = [
-            'login' => '您的登录验证码是：{code}，有效期10分钟',
-            'register' => '您的注册验证码是：{code}，有效期10分钟',
-            'bind' => '您的绑定验证码是：{code}，有效期10分钟',
-            'reset' => '您的密码重置验证码是：{code}，有效期10分钟'
-        ];
-        
-        $template = $templates[$type] ?? '您的验证码是：{code}，有效期10分钟';
-        $content = str_replace('{code}', $code, $template);
-        
-        // 记录发送日志
-        \Log::info("短信发送: {$mobile} - {$content}");
+        // 模板正文由注册模板/数据库种子模板提供，服务层只传场景与变量
+        try {
+            $rendered = MessageTemplateFacade::render(
+                'sms',
+                null,
+                ['code' => $code],
+                ['source' => 'system', 'scene' => $type]
+            );
+        } catch (TemplateNotFoundException) {
+            \Log::info("短信发送: {$mobile} - 验证码 {$code}，场景 {$type}");
+            return;
+        }
+
+        \Log::info('短信发送', [
+            'mobile'      => $mobile,
+            'scene'       => $type,
+            'template_id' => $rendered['template_id'] ?? null,
+            'gateway'     => $rendered['gateway'] ?? null,
+            'data'        => $rendered['data'] ?? [],
+        ]);
     }
 }

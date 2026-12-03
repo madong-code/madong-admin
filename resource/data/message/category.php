@@ -31,6 +31,131 @@
 
 return [
     [
+        'key'         => 'auth',
+        'name'        => '认证通知',
+        'icon'        => 'shield',
+        'description' => '会员注册、登录与第三方登录验证码通知',
+        'sort'        => 5,
+        'definitions' => [
+            [
+                'key'         => 'register',
+                'name'        => '会员注册',
+                'description' => '邮箱/短信验证码注册场景',
+                'default_on'  => true,
+                'nav_type'    => 'none',
+                'nav_value'   => '',
+                'sort'        => 5,
+                'templates'   => [
+                    [
+                        'type'             => 'email',
+                        'key'              => 'email.register',
+                        'title'            => '会员注册验证码',
+                        'content_template' =>
+                            '<p>尊敬的 {nickname}，</p>' .
+                            '<p>您正在注册 {site_name}，请使用以下验证码完成邮箱验证：</p>' .
+                            '<p style="font-size:24px;font-weight:bold;letter-spacing:2px;">{code}</p>' .
+                            '<p>验证码有效期为 5 分钟，请勿透露给任何第三方。如非本人操作，请忽略此邮件。</p>' .
+                            '<p>© {year} {site_name}</p>',
+                        'enabled'          => 1,
+                    ],
+                    [
+                        'type'             => 'sms',
+                        'key'              => 'sms.register',
+                        'title'            => '会员注册短信验证码',
+                        'template_id'      => 'SMS_AUTH_REGISTER',
+                        'content_template' => '注册验证码：{code}，有效期5分钟，请勿透露给任何第三方。',
+                        'enabled'          => 1,
+                    ],
+                ],
+            ],
+            [
+                'key'         => 'member_login',
+                'name'        => '会员登录',
+                'description' => '会员验证码登录场景',
+                'default_on'  => true,
+                'nav_type'    => 'none',
+                'nav_value'   => '',
+                'sort'        => 10,
+                'templates'   => [
+                    [
+                        'type'             => 'email',
+                        'key'              => 'email.login',
+                        'title'            => '会员登录验证码',
+                        'content_template' =>
+                            '<p>尊敬的 {nickname}，</p>' .
+                            '<p>您正在登录 {site_name}，本次登录验证码为：</p>' .
+                            '<p style="font-size:24px;font-weight:bold;letter-spacing:2px;">{code}</p>' .
+                            '<p>验证码有效期为 5 分钟，请勿透露给任何第三方。如非本人操作，请忽略此邮件。</p>' .
+                            '<p>© {year} {site_name}</p>',
+                        'enabled'          => 1,
+                    ],
+                    [
+                        'type'             => 'sms',
+                        'key'              => 'sms.login',
+                        'title'            => '会员登录短信验证码',
+                        'template_id'      => 'SMS_AUTH_MEMBER_LOGIN',
+                        'content_template' => '会员登录验证码：{code}，有效期5分钟，请勿透露给任何第三方。',
+                        'enabled'          => 1,
+                    ],
+                ],
+            ],
+            [
+                'key'         => 'update_email',
+                'name'        => '邮箱修改',
+                'description' => '会员绑定邮箱修改验证场景',
+                'default_on'  => true,
+                'nav_type'    => 'none',
+                'nav_value'   => '',
+                'sort'        => 15,
+                'templates'   => [
+                    [
+                        'type'             => 'email',
+                        'key'              => 'email.update_email',
+                        'title'            => '邮箱修改验证码',
+                        'content_template' =>
+                            '<p>尊敬的 {nickname}，</p>' .
+                            '<p>您正在修改 {site_name} 账户的绑定邮箱，请使用以下验证码确认新邮箱：</p>' .
+                            '<p style="font-size:24px;font-weight:bold;letter-spacing:2px;">{code}</p>' .
+                            '<p>验证码有效期为 5 分钟，请勿透露给任何第三方。如非本人操作，请忽略此邮件。</p>' .
+                            '<p>© {year} {site_name}</p>',
+                        'enabled'          => 1,
+                    ],
+                ],
+            ],
+            [
+                'key'         => 'third_party_login',
+                'name'        => '第三方登录',
+                'description' => '第三方账号注册绑定验证场景',
+                'default_on'  => true,
+                'nav_type'    => 'none',
+                'nav_value'   => '',
+                'sort'        => 20,
+                'templates'   => [
+                    [
+                        'type'             => 'email',
+                        'key'              => 'email.third_party_register',
+                        'title'            => '第三方登录注册绑定验证码',
+                        'content_template' =>
+                            '<p>尊敬的 {nickname}，</p>' .
+                            '<p>您正在完成 {site_name} 第三方账号注册绑定，请使用以下验证码确认邮箱：</p>' .
+                            '<p style="font-size:24px;font-weight:bold;letter-spacing:2px;">{code}</p>' .
+                            '<p>验证码有效期为 5 分钟，请勿透露给任何第三方。如非本人操作，请忽略此邮件。</p>' .
+                            '<p>© {year} {site_name}</p>',
+                        'enabled'          => 1,
+                    ],
+                    [
+                        'type'             => 'sms',
+                        'key'              => 'sms.third_party_register',
+                        'title'            => '第三方登录短信验证码',
+                        'template_id'      => 'SMS_AUTH_THIRD_PARTY_LOGIN',
+                        'content_template' => '第三方账号注册绑定验证码：{code}，有效期5分钟，请勿透露给任何第三方。',
+                        'enabled'          => 1,
+                    ],
+                ],
+            ],
+        ],
+    ],
+    [
         'key'         => 'daily',
         'name'        => '日常通知',
         'icon'        => 'bell',
