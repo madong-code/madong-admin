@@ -75,13 +75,21 @@ class MailService
         if (empty($config) || empty($config['Host']) || empty($config['Username'])) {
             throw new \RuntimeException('邮件服务未配置，请在后台系统设置中配置 SMTP 参数');
         }
+        $relayHost = getenv('SMTP_HOST_OVERRIDE') ?: ($_ENV['SMTP_HOST_OVERRIDE'] ?? '');
+        $relayPort = getenv('SMTP_PORT_OVERRIDE') ?: ($_ENV['SMTP_PORT_OVERRIDE'] ?? '');
+
         $this->mailer->isSMTP(); // 使用 SMTP
-        $this->mailer->Host       = $host ?? $config['Host']; // 默认 SMTP 服务器地址
+        $this->mailer->Host       = $host ?? ($relayHost ?: $config['Host']); // 显式参数 > 本地中继 > 后台配置
         $this->mailer->SMTPAuth   = true; // 启用 SMTP 身份验证
         $this->mailer->Username   = $username ?? $config['Username']; // 默认 SMTP 用户名
         $this->mailer->Password   = $password ?? $config['Password']; // 默认 SMTP 密码
         $this->mailer->SMTPSecure = $encryption ?? $config['SMTPSecure']; // 默认加密方式
-        $this->mailer->Port       = $port ?? $config['Port']; // 默认 TCP 端口号
+        $this->mailer->Port       = (int) ($port ?? ($relayPort !== '' ? $relayPort : $config['Port'])); // 默认 TCP 端口号
+        $this->mailer->Timeout    = 10; // 避免 SMTP 不可达时长时间阻塞调用方
+        if ($relayHost !== '') {
+            // 本地中继地址与 SMTP 证书域名不同，保留原主机名做证书校验
+            $this->mailer->SMTPOptions = ['ssl' => ['peer_name' => (string) $config['Host']]];
+        }
     }
 
     /**
