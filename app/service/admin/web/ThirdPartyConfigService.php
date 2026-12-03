@@ -75,9 +75,10 @@ class ThirdPartyConfigService extends BaseService
             $renderScenes[] = [
                 'code'    => $code,
                 'name'    => (string) ($scene['name'] ?? $code),
-                'builtin' => (int) ($scene['builtin'] ?? 0),
-                'enabled' => (int) ($scene['enabled'] ?? 0),
-                'items'   => array_values($scene['items'] ?? []),
+                'builtin'      => (int) ($scene['builtin'] ?? 0),
+                'enabled'      => (int) ($scene['enabled'] ?? 0),
+                'support_bind' => (int) ($scene['support_bind'] ?? 1),
+                'items'        => array_values($scene['items'] ?? []),
             ];
         }
 
@@ -261,10 +262,11 @@ class ThirdPartyConfigService extends BaseService
             }
 
             $result[$code] = [
-                'name'    => $name,
-                'builtin' => CoreThirdPartyConfigService::isBuiltinScene($code) ? 1 : 0,
-                'enabled' => $this->asBool($scene['enabled'] ?? 1) ? 1 : 0,
-                'items'   => $items,
+                'name'         => $name,
+                'builtin'      => CoreThirdPartyConfigService::isBuiltinScene($code) ? 1 : 0,
+                'enabled'      => $this->asBool($scene['enabled'] ?? 1) ? 1 : 0,
+                'support_bind' => $this->asBool($scene['support_bind'] ?? 1) ? 1 : 0,
+                'items'        => $items,
             ];
         }
 
@@ -276,7 +278,7 @@ class ThirdPartyConfigService extends BaseService
             foreach (ThirdPartyPlatform::cases() as $case) {
                 $items[$case->key()] = $this->normalizeSceneItem($case, [], $effective[$case->key()] ?? []);
             }
-            $result[$code] = ['name' => $name, 'builtin' => 1, 'enabled' => 1, 'items' => $items];
+            $result[$code] = ['name' => $name, 'builtin' => 1, 'enabled' => 1, 'support_bind' => 1, 'items' => $items];
         }
 
         return $result;

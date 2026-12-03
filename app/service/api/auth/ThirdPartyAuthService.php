@@ -74,6 +74,9 @@ class ThirdPartyAuthService extends BaseService
         if (!ThirdPartyConfigService::isValidSceneCode($renderScene) || !$this->configService->isSceneEnabled($renderScene)) {
             throw new \Exception('无效的展示场景', 400);
         }
+        if ($purpose === 'bind' && !$this->configService->isSceneBindable($renderScene)) {
+            throw new \Exception('该场景不支持第三方绑定', 400);
+        }
         if (!$this->configService->isEnabled($platform, $renderScene)) {
             throw new \Exception('该第三方登录未启用或未配置', 400);
         }
@@ -344,10 +347,10 @@ class ThirdPartyAuthService extends BaseService
     public function getThirdPartyList(
         string $renderScene = ThirdPartyConfigService::SCENE_MEMBER_BIND
     ): array {
-        if (!ThirdPartyConfigService::isValidSceneCode($renderScene) || !$this->configService->isSceneEnabled($renderScene)) {
+        if (!ThirdPartyConfigService::isValidSceneCode($renderScene) || !$this->configService->isSceneBindable($renderScene)) {
             $renderScene = ThirdPartyConfigService::SCENE_MEMBER_BIND;
         }
-        if (!$this->configService->isSceneEnabled($renderScene)) {
+        if (!$this->configService->isSceneBindable($renderScene)) {
             return [];
         }
 
@@ -369,9 +372,10 @@ class ThirdPartyAuthService extends BaseService
             $entry   = array_merge([
                 'type'     => $platform->key(),
                 'name'     => $platform->text(),
-                'platform' => $platform->value,
-                'enabled'  => $this->configService->isEnabled($platform, $renderScene) ? 1 : 0,
-                'binded'   => $item !== null,
+                'platform'  => $platform->value,
+                'bind_mode' => $this->bindMode($platform),
+                'enabled'   => $this->configService->isEnabled($platform, $renderScene) ? 1 : 0,
+                'binded'    => $item !== null,
             ], $display);
             if (!$this->shouldDisplayBinding($entry)) {
                 continue;
@@ -424,11 +428,23 @@ class ThirdPartyAuthService extends BaseService
     }
 
     /**
+     * 会员绑定方式：仅微信开放平台支持标准扫码绑定，其余平台走 OAuth 跳转
+     */
+    private function bindMode(ThirdPartyPlatform $platform): string
+    {
+        return ThirdPartyConfigService::bindMode($platform);
+    }
+
+    /**
      * 生成会员中心绑定二维码（复用统一 authorize）
      */
     public function generateBindQrCode(array $data): array
     {
         $platform = (int) ($data['platform'] ?? 0);
+        $case     = ThirdPartyPlatform::tryFrom($platform);
+        if (!$case || $this->bindMode($case) !== 'qr') {
+            throw new \Exception('该平台不支持扫码绑定', 400);
+        }
         $current  = Container::make(CurrentMember::class);
         $memberId = $current->id();
         if (empty($memberId)) {
@@ -476,7 +492,7 @@ class ThirdPartyAuthService extends BaseService
         }
 
         $this->saveScene($scene, $sceneData);
-        return $this->frontendCallbackUrl($scene);
+        return $this->frontendCallbackUrl($sceneData);
     }
 
     public function handleQqCallback(string $scene, string $code): string
@@ -831,17 +847,25 @@ class ThirdPartyAuthService extends BaseService
      */
     private function getGiteeUserInfo(string $code, string $redirectUri): array
     {
-        $config = $this->configService->get(ThirdPartyPlatform::GITEE);
-        $data   = json_decode($this->httpPost('https://gitee.com/oauth/token', [
+        $config   = $this->configService->get(ThirdPartyPlatform::GITEE);
+        $response = $this->httpPost('https://gitee.com/oauth/token', [
             'grant_type'    => 'authorization_code',
             'code'          => $code,
             'client_id'     => $config['app_id'],
             'client_secret' => $config['app_secret'],
             'redirect_uri'  => $redirectUri ?: $this->callbackUrl(ThirdPartyPlatform::GITEE),
-        ]), true);
+        ]);
+        $data        = json_decode($response, true);
         $accessToken = is_array($data) ? (string) ($data['access_token'] ?? '') : '';
         if ($accessToken === '') {
-            throw new \Exception('Gitee 授权失败', 400);
+            $detail = '';
+            if (is_array($data)) {
+                $detail = (string) ($data['error_description'] ?? ($data['message'] ?? ($data['error'] ?? '')));
+            }
+            throw new \Exception(
+                $detail !== '' ? 'Gitee 授权失败：' . $detail : 'Gitee 授权失败：无法连接 Gitee 授权服务器',
+                400
+            );
         }
 
         $user = json_decode($this->httpGet('https://gitee.com/api/v5/user', [
@@ -983,14 +1007,23 @@ class ThirdPartyAuthService extends BaseService
         return $this->baseUrl() . '/api/auth/' . $slug . '/callback';
     }
 
-    private function frontendCallbackUrl(string $scene): string
+    private function frontendCallbackUrl(array $scene): string
     {
         $prefix = '';
         $request = request();
         if ($request && method_exists($request, 'pathPrefix')) {
             $prefix = rtrim((string) $request->pathPrefix(), '/');
         }
-        return $this->baseUrl() . $prefix . '/auth/third-party?scene=' . rawurlencode($scene);
+
+        $params = ['scene' => (string) ($scene['scene_id'] ?? '')];
+        foreach (['purpose', 'platform', 'render_scene'] as $key) {
+            $value = $scene[$key] ?? null;
+            if ($value !== null && $value !== '') {
+                $params[$key] = $value;
+            }
+        }
+
+        return $this->baseUrl() . $prefix . '/auth/third-party?' . http_build_query($params);
     }
 
     /**
@@ -1060,6 +1093,11 @@ class ThirdPartyAuthService extends BaseService
         if ($params) {
             $url .= '?' . http_build_query($params);
         }
+        $relayed = $this->relayRequest('GET', $url, '', $headers);
+        if ($relayed !== null) {
+            return $relayed;
+        }
+
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
@@ -1077,20 +1115,83 @@ class ThirdPartyAuthService extends BaseService
 
     private function httpPost(string $url, array $params = [], array $headers = []): string
     {
+        $body    = http_build_query($params);
+        $headers = array_merge(['Content-Type: application/x-www-form-urlencoded'], $headers);
+        $relayed = $this->relayRequest('POST', $url, $body, $headers);
+        if ($relayed !== null) {
+            return $relayed;
+        }
+
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_POST           => true,
-            CURLOPT_POSTFIELDS     => http_build_query($params),
+            CURLOPT_POSTFIELDS     => $body,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_TIMEOUT        => 15,
         ]);
-        if ($headers !== []) {
-            curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-        }
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         $response = curl_exec($ch);
         curl_close($ch);
         return is_string($response) ? $response : '';
+    }
+
+    /**
+     * 可选本地 HTTPS 中继：用于 PHP/OpenSSL 无法与部分 OAuth 站点完成 TLS 握手的开发环境。
+     */
+    private function relayRequest(string $method, string $url, string $body, array $headers): ?string
+    {
+        $relay = getenv('THIRD_PARTY_HTTP_RELAY')
+            ?: ($_ENV['THIRD_PARTY_HTTP_RELAY'] ?? ($_SERVER['THIRD_PARTY_HTTP_RELAY'] ?? ''));
+        if (!$relay) {
+            return null;
+        }
+
+        $headerMap = [];
+        foreach ($headers as $header) {
+            $position = strpos($header, ':');
+            if ($position === false) {
+                continue;
+            }
+            $headerMap[trim(substr($header, 0, $position))] = trim(substr($header, $position + 1));
+        }
+
+        $payload = json_encode([
+            'method'  => $method,
+            'url'     => $url,
+            'headers' => $headerMap,
+            'body'    => $body,
+        ], JSON_UNESCAPED_UNICODE);
+        if (!$payload) {
+            return '';
+        }
+
+        $ch = curl_init(rtrim((string) $relay, '/') . '/relay');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $payload,
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT        => 20,
+            CURLOPT_NOPROXY        => '127.0.0.1,localhost',
+        ]);
+        $response = curl_exec($ch);
+        $error    = curl_error($ch);
+        curl_close($ch);
+
+        if (!is_string($response) || $response === '') {
+            throw new \Exception('HTTPS 中继无响应' . ($error !== '' ? '：' . $error : ''));
+        }
+        $data = json_decode($response, true);
+        if (!is_array($data)) {
+            throw new \Exception('HTTPS 中继响应格式错误');
+        }
+        if (isset($data['error'])) {
+            throw new \Exception('HTTPS 中继失败：' . (string) $data['error']);
+        }
+
+        return isset($data['body']) && is_string($data['body']) ? $data['body'] : '';
     }
 }

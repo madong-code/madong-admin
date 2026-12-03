@@ -24,6 +24,9 @@ class ThirdPartyConfigService extends BaseService
     public const SCENE_WEB_LOGIN   = 'web_login';
     public const SCENE_MEMBER_BIND = 'member_bind';
 
+    public const BIND_MODE_QR       = 'qr';
+    public const BIND_MODE_REDIRECT = 'redirect';
+
     public const REGISTER_VERIFY_EMAIL  = 'email';
     public const REGISTER_VERIFY_MOBILE = 'mobile';
 
@@ -57,6 +60,17 @@ class ThirdPartyConfigService extends BaseService
     public static function isBuiltinScene(string $code): bool
     {
         return array_key_exists($code, self::BUILTIN_SCENES);
+    }
+
+    /**
+     * 平台绑定方式：仅微信开放平台支持标准扫码绑定，其余平台走 OAuth 跳转。
+     * 所有后台展示场景共用同一绑定能力，避免不同场景配置漂移。
+     */
+    public static function bindMode(ThirdPartyPlatform $platform): string
+    {
+        return $platform === ThirdPartyPlatform::WECHAT
+            ? self::BIND_MODE_QR
+            : self::BIND_MODE_REDIRECT;
     }
 
     public static function builtinScenes(): array
@@ -208,6 +222,7 @@ class ThirdPartyConfigService extends BaseService
                 'enabled'      => $enabled ? 1 : 0,
                 'configured'   => $configured ? 1 : 0,
                 'available'    => ($enabled && $configured) ? 1 : 0,
+                'bind_mode'    => self::bindMode($case),
                 'render_scene' => $renderScene,
             ], $this->sceneDisplay($item));
         }
@@ -246,6 +261,17 @@ class ThirdPartyConfigService extends BaseService
     {
         $scene = $this->renderScenes()[$renderScene] ?? null;
         return $scene !== null && (int) ($scene['enabled'] ?? 0) === 1;
+    }
+
+    /**
+     * 场景是否允许发起第三方绑定。后台所有场景默认支持，可按需单独关闭。
+     */
+    public function isSceneBindable(string $renderScene): bool
+    {
+        $scene = $this->renderScenes()[$renderScene] ?? null;
+        return $scene !== null
+            && (int) ($scene['enabled'] ?? 0) === 1
+            && (int) ($scene['support_bind'] ?? 1) === 1;
     }
 
     /**
@@ -340,7 +366,7 @@ class ThirdPartyConfigService extends BaseService
             $defaults = $this->effectivePlatform($case, $platforms[$case->key()] ?? []);
             $items[$case->key()] = $this->sceneItem([], $defaults, $case);
         }
-        return ['name' => $name, 'builtin' => 1, 'enabled' => 1, 'items' => $items];
+        return ['name' => $name, 'builtin' => 1, 'enabled' => 1, 'support_bind' => 1, 'items' => $items];
     }
 
     private function normalizeScenes(array $scenes, array $platforms): array
@@ -372,9 +398,10 @@ class ThirdPartyConfigService extends BaseService
             $builtin = self::isBuiltinScene($code);
             $result[$code] = [
                 'name'    => (string) ($scene['name'] ?? ($builtin ? self::BUILTIN_SCENES[$code] : $code)),
-                'builtin' => $builtin ? 1 : 0,
-                'enabled' => array_key_exists('enabled', $scene) && (int) $scene['enabled'] !== 1 ? 0 : 1,
-                'items'   => $items,
+                'builtin'     => $builtin ? 1 : 0,
+                'enabled'     => array_key_exists('enabled', $scene) && (int) $scene['enabled'] !== 1 ? 0 : 1,
+                'support_bind' => array_key_exists('support_bind', $scene) && (int) $scene['support_bind'] !== 1 ? 0 : 1,
+                'items'       => $items,
             ];
         }
         return $result;

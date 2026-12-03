@@ -323,13 +323,17 @@ final class ThirdPartyAuthTest extends TestCase
         self::assertSame('#123456', $web[0]['color']);
         self::assertSame(1, $web[0]['web_visible']);
         self::assertSame(CoreThirdPartyConfigService::SCENE_WEB_LOGIN, $web[0]['render_scene']);
+        self::assertSame(CoreThirdPartyConfigService::BIND_MODE_REDIRECT, $web[0]['bind_mode']);
+        self::assertTrue($service->isSceneBindable(CoreThirdPartyConfigService::SCENE_WEB_LOGIN));
 
         $custom = $service->providers('custom_scene');
         self::assertSame(['qq'], array_column($custom, 'type'));
         self::assertSame('自定义 QQ', $custom[0]['title']);
         self::assertSame('custom_scene', $custom[0]['render_scene']);
+        self::assertTrue($service->isSceneBindable('custom_scene'));
 
         self::assertSame([], $service->providers(CoreThirdPartyConfigService::SCENE_MEMBER_BIND));
+        self::assertFalse($service->isSceneBindable(CoreThirdPartyConfigService::SCENE_MEMBER_BIND));
         self::assertSame([], $service->providers('not_exist'));
     }
 
