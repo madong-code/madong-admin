@@ -23,6 +23,18 @@ class ThirdPartyConfigService extends BaseService
     public const GROUP_CODE = CoreThirdPartyConfigService::GROUP_CODE;
 
     private const SECRET_FIELDS = ['app_secret', 'token', 'aes_key'];
+
+    /** web_login_config 的默认字段：保存第三方开关时必须保留账号/手机号等原有登录方式 */
+    private const LOGIN_DEFAULTS = [
+        'is_username'      => 1,
+        'is_mobile'        => 0,
+        'is_auth_register' => 1,
+        'is_bind_mobile'   => 0,
+        'is_wechat_scan'   => 0,
+        'is_third_party'   => 0,
+        'agreement_show'   => 0,
+    ];
+
     private const ALL_FIELDS = [
         'enabled', 'app_id', 'app_secret', 'redirect_uri', 'token', 'aes_key',
         'title', 'icon', 'color', 'sort', 'web_display',
@@ -200,7 +212,7 @@ class ThirdPartyConfigService extends BaseService
             } catch (\Throwable) {
                 $login = [];
             }
-            $login = is_array($login) ? $login : [];
+            $login = array_merge(self::LOGIN_DEFAULTS, is_array($login) ? $login : []);
             $login['is_third_party'] = $this->asBool($input['global_enabled']) ? 1 : 0;
             $this->configService->update(
                 self::LOGIN_CONFIG_CODE,

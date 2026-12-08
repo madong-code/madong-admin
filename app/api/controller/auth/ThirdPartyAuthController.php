@@ -100,6 +100,27 @@ class ThirdPartyAuthController extends Base
         }
     }
 
+    #[OA\Post(path: '/auth/third-party/callback', summary: '前端转交第三方回调', tags: ['第三方认证'])]
+    #[SimpleResponse(schema: [], example: [])]
+    #[AllowAnonymous(requireToken: false, requirePermission: false, description: '公共接口')]
+    public function relayCallback(Request $request): Response
+    {
+        try {
+            $data = $request->post();
+            if (!$this->validate->scene('relay')->check($data)) {
+                throw new \Exception($this->validate->getError());
+            }
+            $url = $this->service->relayCallback(
+                (string) $data['state'],
+                (string) $data['code'],
+                $request->header('X-Tenant-Id')
+            );
+            return Json::success('ok', ['redirect_url' => $url]);
+        } catch (\Throwable $e) {
+            return Json::fail($e->getMessage(), [], $this->errorCode($e));
+        }
+    }
+
     #[OA\Post(path: '/auth/third-party/bind-ticket', summary: '绑定未关联的第三方账号', tags: ['第三方认证'])]
     #[SimpleResponse(schema: [], example: [])]
     public function bindTicket(Request $request): Response

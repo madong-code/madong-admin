@@ -30,6 +30,8 @@ class ThirdPartyAuthValidate extends BaseValidate
         'render_scene' => 'string|max:64',
         'scene_id' => 'required|string|max:128',
         'ticket' => 'required|string|max:128',
+        'code' => 'required|string|max:512',
+        'state' => 'required|string|max:128',
         'openid' => 'string|max:255',
         'unionid' => 'max:255',
         'nickname' => 'max:50',
@@ -54,6 +56,8 @@ class ThirdPartyAuthValidate extends BaseValidate
         'purpose.in' => '授权场景只能是 login 或 bind',
         'scene_id.required' => '场景ID不能为空',
         'ticket.required' => '绑定凭证不能为空',
+        'code.required' => '授权码不能为空',
+        'state.required' => '授权场景不能为空',
         'openid.required' => 'OpenID不能为空',
         'openid.string' => 'OpenID必须是字符串',
         'openid.max' => 'OpenID不能超过255个字符',
@@ -77,6 +81,7 @@ class ThirdPartyAuthValidate extends BaseValidate
         'status'    => ['scene_id'],
         'bindTicket'=> ['ticket'],
         'bind'      => ['ticket'],
+        'relay'     => ['code', 'state'],
         'qrCode'    => ['platform', 'render_scene'],
     ];
 

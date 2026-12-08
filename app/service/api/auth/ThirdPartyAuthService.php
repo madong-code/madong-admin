@@ -463,6 +463,26 @@ class ThirdPartyAuthService extends BaseService
     }
 
     /**
+     * 前端转交回调：第三方回调落到前端页面后，由前端将 code/state 转交后端完成身份解析。
+     * 平台从 scene 快照推导，不信任前端传参。
+     */
+    public function relayCallback(string $scene, string $code, ?string $tenantId = null): string
+    {
+        $sceneData = $this->loadScene($scene);
+        if (!$sceneData) {
+            throw new \Exception('授权已过期或不存在', 400);
+        }
+        $this->assertTenant($sceneData, $tenantId);
+
+        $platform = ThirdPartyPlatform::tryFrom((int) ($sceneData['platform'] ?? 0));
+        if (!$platform) {
+            throw new \Exception('授权平台无效', 400);
+        }
+
+        return $this->handleCallback($platform->key(), $scene, $code);
+    }
+
+    /**
      * 网页授权回调：校验 state、解析第三方身份并写入 scene
      */
     public function handleCallback(string $platformKey, string $scene, string $code): string
