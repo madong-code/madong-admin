@@ -66,8 +66,9 @@ final class ConfigController extends Base
                 $options['group_code'] = $groupCode;
                 $options['fallback_groups'] = ['default'];
             }
-            // 站点配置：追加存储运行时信息（upload_mode / cdn_url），前端据此拼接资源完整地址
-            // site_setting=ERP 后台自身；web_site_setting=web 前台门户（stores/config.ts 消费）
+            // 站点配置：追加存储运行时信息（upload_mode / cdn_url / is_private / storage_prefix），
+            // 前端据此决定资源地址是直接拼接还是换取签名直链
+            // site_setting=ERP 后台自身；web_site_setting=web 前台门户（web 端 stores/config.ts 消费）
             if (in_array($code, ['site_setting', 'web_site_setting'], true)) {
                 $options['with_upload_info'] = true;
             }
@@ -197,6 +198,60 @@ final class ConfigController extends Base
             }
 
             $result = $this->service->getAllGrouped($options);
+            return Json::success('操作成功', $result);
+        } catch (\Exception $e) {
+            return Json::fail($e->getMessage());
+        }
+    }
+
+    /**
+     * 按分组获取配置
+     *
+     * @param Request $request
+     * @param string  $groupCode 配置分组编码
+     *
+     * @return \support\Response
+     * @throws \ReflectionException
+     */
+    #[OA\Get(
+        path: "/system/config/group/{groupCode}",
+        summary: "按分组获取配置",
+        tags: ["系统配置"],
+    )]
+    #[OA\Parameter(
+        name: "groupCode",
+        description: "配置分组编码",
+        in: "path",
+        required: true,
+        schema: new OA\Schema(type: "string"),
+    )]
+    #[OA\Parameter(
+        name: "enabled_only",
+        description: "是否只获取启用的配置项",
+        in: "query",
+        required: false,
+        schema: new OA\Schema(type: "boolean", default: true),
+    )]
+    #[OA\Parameter(
+        name: "with_metadata",
+        description: "是否包含配置项的完整元数据",
+        in: "query",
+        required: false,
+        schema: new OA\Schema(type: "boolean", default: false),
+    )]
+    #[SimpleResponse(schema: [], example: '{"site_name": "官网", "site_logo": "/logo.png"}')]
+    #[AllowAnonymous(requireToken: false, requirePermission: false, description: '公共接口')]
+    public function getByGroup(Request $request, string $groupCode): \support\Response
+    {
+        try {
+            if (empty($groupCode)) {
+                return Json::fail('配置分组编码不能为空');
+            }
+            $options = [
+                'enabled_only'  => $request->input('enabled_only', true),
+                'with_metadata' => $request->input('with_metadata', false),
+            ];
+            $result = $this->service->getByGroup($groupCode, [], $options);
             return Json::success('操作成功', $result);
         } catch (\Exception $e) {
             return Json::fail($e->getMessage());
