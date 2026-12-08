@@ -100,6 +100,7 @@ final class SecurityAdminAuthTest extends TestCase
 
         self::assertStringContainsString('getVerifiedPayload()', $source);
         self::assertStringNotContainsString('$jwt->getPayloadFromRequest()', $source);
-        self::assertStringContainsString('SseHelper::sendSseErrorViaConnection', $source);
+        self::assertStringContainsString('SseHelper::createSseErrorResponse', $source);
+        self::assertStringNotContainsString('SseHelper::sendSseErrorViaConnection', $source);
     }
 }

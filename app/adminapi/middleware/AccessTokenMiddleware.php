@@ -65,8 +65,10 @@ final class AccessTokenMiddleware implements MiddlewareInterface
             // 从已验证的 JWT payload 中提取用户扩展信息
             $ext = $payload['extra'] ?? $payload;
         } catch (\Exception $e) {
+            // SSE 请求返回单个带 Content-Length 的完整 event-stream 错误响应
+            // 注意: 不能走 sendSseErrorViaConnection(无 Content-Length 的多帧直发经 nginx 代理会挂起等待连接关闭)
             if (SseHelper::isSseRequest($request)) {
-                return SseHelper::sendSseErrorViaConnection($request, $e->getMessage());
+                return SseHelper::createSseErrorResponse($e->getMessage(), $request->input('uuid'));
             }
             // Playground 限制不设 HTTP 401，其余异常保持 401
             $code = $e instanceof \RuntimeException ? -1 : 401;

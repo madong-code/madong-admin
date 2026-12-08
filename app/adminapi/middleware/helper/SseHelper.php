@@ -81,11 +81,10 @@ class SseHelper
         $uuid = $request->input('uuid');
         
         try {
-            // 发送SSE响应头
+            // 发送SSE响应头 (注意: 不能携带 Connection 头, HTTP/2 下会触发 ERR_HTTP2_PROTOCOL_ERROR)
             $connection->send(new Response(200, [
                 'Content-Type'                     => 'text/event-stream',
                 'Cache-Control'                    => 'no-cache',
-                'Connection'                       => 'keep-alive',
                 'Access-Control-Allow-Origin'      => '*',
                 'Access-Control-Allow-Credentials' => 'true',
                 'Access-Control-Expose-Headers'    => 'Content-Type',
@@ -123,10 +122,11 @@ class SseHelper
         $responseBody = $errorMessage;
 
         return new Response(200, [
-            'Content-Type'                     => 'text/event-stream',
+            // 注意: 必须带 charset 参数, 裸 text/event-stream 会被 workerman 吞掉 body 并挂起连接
+            'Content-Type'                     => 'text/event-stream; charset=utf-8',
             'Cache-Control'                    => 'no-cache',
-            'Connection'                       => 'keep-alive',
             'X-Accel-Buffering'                => 'no', // 禁用Nginx缓冲
+            // 注意: 不能携带 Connection 头, HTTP/2 下会触发 ERR_HTTP2_PROTOCOL_ERROR
             'Access-Control-Allow-Origin'      => '*',
             'Access-Control-Allow-Credentials' => 'true',
             'Access-Control-Expose-Headers'    => 'Content-Type',
