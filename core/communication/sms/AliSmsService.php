@@ -61,11 +61,13 @@ class AliSmsService
         $signName        = trim((string)($config['sign_name'] ?? ''));
         $this->easySms   = new EasySms([
             'default' => [
-                'driver' => 'aliyun',
-                'config' => [
-                    'access_key' => $accessKey,//阿里云 AccessKey ID
-                    'secret_key' => $secretKey,//阿里云 AccessKey Secret
-                    'sign_name'  => $signName,//短信签名
+                'gateways' => ['aliyun'],
+            ],
+            'gateways' => [
+                'aliyun' => [
+                    'access_key_id'     => $accessKey,//阿里云 AccessKey ID
+                    'access_key_secret' => $secretKey,//阿里云 AccessKey Secret
+                    'sign_name'         => $signName,//短信签名
                 ],
             ],
         ]);
@@ -94,7 +96,13 @@ class AliSmsService
                 'template' => $template,
                 'data'     => $data,
             ]);
-        } catch (NoGatewayAvailableException|\Exception $e) {
+        } catch (NoGatewayAvailableException $e) {
+            $details = [];
+            foreach ($e->getExceptions() as $gateway => $exception) {
+                $details[] = $gateway . ': ' . $exception->getMessage();
+            }
+            throw new AdminException($details ? implode('; ', $details) : $e->getMessage());
+        } catch (\Exception $e) {
             throw new AdminException($e->getMessage());
         }
     }

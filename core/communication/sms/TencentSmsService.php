@@ -56,16 +56,20 @@ class TencentSmsService
         if ($this->groupCode === 'default' && empty($config['access_key']) && empty($config['app_id'])) {
             $config = $configService->config(self::SETTING_CONFIG_CODE, [], ['group_code' => 'setting']);
         }
-        $appId           = trim((string)($config['access_key'] ?? $config['app_id'] ?? ''));
-        $appKey          = trim((string)($config['secret_key'] ?? $config['app_key'] ?? ''));
+        $sdkAppId        = trim((string)($config['sdk_app_id'] ?? $config['app_id'] ?? ''));
+        $secretId        = trim((string)($config['secret_id'] ?? $config['access_key'] ?? ''));
+        $secretKey       = trim((string)($config['secret_key'] ?? $config['app_key'] ?? ''));
         $signName        = trim((string)($config['sign_name'] ?? ''));
         $this->easySms   = new EasySms([
             'default' => [
-                'driver' => 'tencent',
-                'config' => [
-                    'app_id'    => $appId,//腾讯云 App ID
-                    'app_key'   => $appKey,//腾讯云 App Key
-                    'sign_name' => $signName,//短信签名
+                'gateways' => ['qcloud'],
+            ],
+            'gateways' => [
+                'qcloud' => [
+                    'sdk_app_id' => $sdkAppId,//腾讯云短信 Sdk App ID
+                    'secret_id'  => $secretId,//腾讯云 SecretId
+                    'secret_key' => $secretKey,//腾讯云 SecretKey
+                    'sign_name'  => $signName,//短信签名
                 ],
             ],
         ]);
@@ -94,7 +98,13 @@ class TencentSmsService
                 'template' => $template,
                 'data'     => $data,
             ]);
-        } catch (NoGatewayAvailableException|\Exception $e) {
+        } catch (NoGatewayAvailableException $e) {
+            $details = [];
+            foreach ($e->getExceptions() as $gateway => $exception) {
+                $details[] = $gateway . ': ' . $exception->getMessage();
+            }
+            throw new AdminException($details ? implode('; ', $details) : $e->getMessage());
+        } catch (\Exception $e) {
             throw new AdminException($e->getMessage());
         }
     }

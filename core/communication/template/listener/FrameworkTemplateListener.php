@@ -22,6 +22,7 @@ final class FrameworkTemplateListener extends BaseListener
             $base . '/email/templates/verification_code.php',
             $base . '/email/templates/auth_scenes.php',
             $base . '/sms/templates/auth_scenes.php',
+            $base . '/sms/templates/dypns_scenes.php',
         ];
 
         foreach ($files as $file) {

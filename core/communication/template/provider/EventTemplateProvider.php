@@ -38,13 +38,18 @@ final class EventTemplateProvider implements TemplateProviderInterface
 
     public function find(string $channel, string $code, array $context): ?MessageTemplate
     {
-        $wanted = $context['source'] ?? null;
-        $matches = [];
+        $wanted        = $context['source'] ?? null;
+        $wantedGateway = $context['gateway'] ?? null;
+        $matches       = [];
         foreach ($this->templates as $template) {
             if ($template->channel !== $channel || !$template->enabled || $template->code !== $code) {
                 continue;
             }
             if (!SourceMatcher::matches($wanted, $template->source)) {
+                continue;
+            }
+            $templateGateway = $template->extra['gateway'] ?? null;
+            if ($templateGateway !== null && $templateGateway !== $wantedGateway) {
                 continue;
             }
             $matches[] = $template;
