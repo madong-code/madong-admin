@@ -16,6 +16,7 @@ namespace app\model\content\message;
 
 use app\model\system\admin\Admin;
 use core\foundation\base\BaseModel;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * 消息记录模型
@@ -31,6 +32,16 @@ class Message extends BaseModel
 {
 
     protected $table = 'sys_message';
+
+    /**
+     * 局部作用域：仅限定当前接收人的消息。
+     *
+     * 不注册为全局 Scope，避免队列、CLI 与跨用户管理查询被隐式过滤。
+     */
+    public function scopeOwnedBy(Builder $query, string $userId): Builder
+    {
+        return $query->where('receiver_id', $userId);
+    }
 
     /**
      * 指示是否自动维护时间戳

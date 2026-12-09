@@ -108,58 +108,73 @@ class NotifyService extends BaseService
         return $list;
     }
 
-    public function getDetail($id): array
+    private function ownedQuery(string $userId): \Illuminate\Database\Eloquent\Builder
     {
-        $model = Message::with(['sender'])->findOrFail($id);
+        return Message::ownedBy($userId);
+    }
+
+    public function getDetail($id, string $userId): array
+    {
+        $model = $this->ownedQuery($userId)
+            ->with(['sender'])
+            ->findOrFail($id);
         return $model->toArray();
     }
 
-    public function markRead($id): bool
+    public function markRead($id, string $userId): bool
     {
-        $model = Message::findOrFail($id);
+        $model = $this->ownedQuery($userId)->findOrFail($id);
         $model->status  = MessageStatus::READ->value;
         $model->read_at = time();
         return $model->save();
     }
 
-    public function batchMarkRead(array $ids): int
+    public function batchMarkRead(array $ids, string $userId): int
     {
-        return Message::whereIn('id', $ids)
-                    ->where('status', MessageStatus::UNREAD->value)
-                    ->update(['status' => MessageStatus::READ->value, 'read_at' => time()]);
+        if (empty($ids)) {
+            return 0;
+        }
+
+        return $this->ownedQuery($userId)
+            ->whereIn('id', $ids)
+            ->where('status', MessageStatus::UNREAD->value)
+            ->update(['status' => MessageStatus::READ->value, 'read_at' => time()]);
     }
 
     public function markAllRead(string $userId): int
     {
-        return Message::where('receiver_id', $userId)
-                    ->where('status', MessageStatus::UNREAD->value)
-                    ->update(['status' => MessageStatus::READ->value, 'read_at' => time()]);
+        return $this->ownedQuery($userId)
+            ->where('status', MessageStatus::UNREAD->value)
+            ->update(['status' => MessageStatus::READ->value, 'read_at' => time()]);
     }
 
-    public function delete($id): int|bool
+    public function delete($id, string $userId): int
     {
-        return Message::destroy($id);
+        return $this->ownedQuery($userId)->whereKey($id)->delete();
     }
 
-    public function batchDelete(array $ids): int
+    public function batchDelete(array $ids, string $userId): int
     {
-        Message::destroy($ids);
-        return 1;
+        if (empty($ids)) {
+            return 0;
+        }
+
+        return $this->ownedQuery($userId)->whereIn('id', $ids)->delete();
     }
 
     public function getUnreadCount(string $userId): array
     {
-        $total = Message::where('receiver_id', $userId)
-                        ->where('status', MessageStatus::UNREAD->value)
-                        ->count();
+        $total = $this->ownedQuery($userId)
+            ->where('status', MessageStatus::UNREAD->value)
+            ->count();
 
-        $categoryCounts = Message::where('receiver_id', $userId)
-                                ->where('status', MessageStatus::UNREAD->value)
-                                ->whereNotNull('category_id')
-                                ->groupBy('category_id')
-                                ->selectRaw('category_id, count(*) as cnt')
-                                ->pluck('cnt', 'category_id')
-                                ->toArray();
+        $categoryCounts = $this->ownedQuery($userId)
+            ->where('status', MessageStatus::UNREAD->value)
+            ->whereNotNull('category_id')
+            ->groupBy('category_id')
+            ->selectRaw('category_id, count(*) as cnt')
+            ->pluck('cnt', 'category_id')
+            ->toArray();
 
         $categories = [];
         foreach ($categoryCounts as $id => $count) {

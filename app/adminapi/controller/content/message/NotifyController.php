@@ -66,8 +66,9 @@ final class NotifyController
     public function show(Request $request): \support\Response
     {
         $id      = $request->route->param('id');
+        $uid     = Container::make(CurrentUser::class)->id();
         $service = Container::make(NotifyService::class);
-        return Json::success($service->getDetail($id));
+        return Json::success($service->getDetail($id, $uid));
     }
 
     #[OA\Put(
@@ -80,8 +81,9 @@ final class NotifyController
     public function markRead(Request $request): \support\Response
     {
         $id      = $request->route->param('id');
+        $uid     = Container::make(CurrentUser::class)->id();
         $service = Container::make(NotifyService::class);
-        $service->markRead($id);
+        $service->markRead($id, $uid);
         return Json::success('ok');
     }
 
@@ -96,8 +98,9 @@ final class NotifyController
     {
         $params  = $request->post();
         $ids     = $params['ids'] ?? [];
+        $uid     = Container::make(CurrentUser::class)->id();
         $service = Container::make(NotifyService::class);
-        $service->batchMarkRead($ids);
+        $service->batchMarkRead($ids, $uid);
         return Json::success('ok');
     }
 
@@ -126,8 +129,9 @@ final class NotifyController
     public function destroy(Request $request): \support\Response
     {
         $id      = $request->route->param('id');
+        $uid     = Container::make(CurrentUser::class)->id();
         $service = Container::make(NotifyService::class);
-        $service->delete($id);
+        $service->delete($id, $uid);
         return Json::success('ok');
     }
 
@@ -142,8 +146,9 @@ final class NotifyController
     {
         $params  = $request->delete();
         $ids     = $params['ids'] ?? [];
+        $uid     = Container::make(CurrentUser::class)->id();
         $service = Container::make(NotifyService::class);
-        $service->batchDelete($ids);
+        $service->batchDelete($ids, $uid);
         return Json::success('ok');
     }
 
