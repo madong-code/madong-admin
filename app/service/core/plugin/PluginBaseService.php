@@ -86,6 +86,162 @@ abstract class PluginBaseService extends BaseService
     }
 
     /**
+     * 获取各前端 dev server 的监听暂停标记文件
+     *
+     * 路径由 template.{端}（模版部署目标）推导，与模版落盘共用同一份配置；
+     * 前端改目录时只需改该配置，不需要再维护一份“相对后端目录”的约定。
+     * 标记放在前端 node_modules/.cache 下，不会被 watcher 当作业务文件。
+     *
+     * @return array<string>
+     */
+    protected function getFrontendWatchPauseFiles(): array
+    {
+        $configFile = base_path('core/business/config/plugin.php');
+        $config     = [];
+        if (is_file($configFile)) {
+            if (function_exists('opcache_invalidate')) {
+                opcache_invalidate($configFile, true);
+            }
+            $config = include $configFile;
+        }
+
+        $projectRoot = rtrim(dirname(base_path()), DIRECTORY_SEPARATOR);
+        $files       = [];
+        foreach ($config['template'] ?? [] as $value) {
+            if (!is_string($value) || $value === '') {
+                continue;
+            }
+            $path = str_replace('\\', '/', $value);
+            if (!str_ends_with($path, '/src/plugin')) {
+                continue;
+            }
+            $frontendRoot = substr($path, 0, -strlen('/src/plugin'));
+            if ($frontendRoot === '' || $frontendRoot === '.') {
+                continue;
+            }
+            if (!str_starts_with($frontendRoot, '/') && !preg_match('/^[A-Za-z]:\//', $frontendRoot)) {
+                $frontendRoot = $projectRoot . '/' . ltrim($frontendRoot, '/');
+            }
+            $files[] = rtrim($frontendRoot, '/') . '/node_modules/.cache/madong/dev-watch-paused';
+        }
+
+        // 显式覆盖（某些端模版不在 src/plugin 下时使用）
+        foreach ($config['watch_pause_files'] ?? [] as $path) {
+            if (is_string($path) && $path !== '') {
+                $files[] = $path;
+            }
+        }
+
+        return array_values(array_unique($files));
+    }
+
+    /**
+     * 哨兵有效期（秒）：安装过程会持续续租，进程异常退出后最多暂停这么久
+     */
+    protected const WATCH_PAUSE_TTL = 180;
+
+    /**
+     * 剩余租期低于该秒数才续租，避免高频写入
+     */
+    protected const WATCH_PAUSE_RENEW_THRESHOLD = 60;
+
+    /**
+     * 读取哨兵状态，兼容旧版纯数字格式
+     */
+    protected function readWatchPauseState(string $flag): array
+    {
+        if (!is_file($flag)) {
+            return ['count' => 0, 'expires_at' => 0];
+        }
+        $raw = trim((string) file_get_contents($flag));
+        if ($raw !== '') {
+            $data = json_decode($raw, true);
+            if (is_array($data) && isset($data['count'])) {
+                return [
+                    'count'      => max(0, (int) $data['count']),
+                    'expires_at' => (int) ($data['expires_at'] ?? 0),
+                ];
+            }
+            if (ctype_digit($raw)) {
+                return [
+                    'count'      => max(0, (int) $raw),
+                    'expires_at' => (int) (filemtime($flag) ?: time()) + self::WATCH_PAUSE_TTL,
+                ];
+            }
+        }
+        return ['count' => 0, 'expires_at' => 0];
+    }
+
+    /**
+     * 原子写入哨兵状态，避免前端读到半截 JSON 误判为陈旧
+     */
+    protected function writeWatchPauseState(string $flag, int $count): void
+    {
+        $dir = dirname($flag);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0777, true);
+        }
+        $tmp = $flag . '.tmp.' . getmypid();
+        file_put_contents($tmp, json_encode([
+            'count'      => $count,
+            'expires_at' => time() + self::WATCH_PAUSE_TTL,
+        ], JSON_UNESCAPED_UNICODE));
+        if (DIRECTORY_SEPARATOR === '\\' && is_file($flag)) {
+            @unlink($flag);
+        }
+        @rename($tmp, $flag);
+        if (is_file($tmp)) {
+            @unlink($tmp);
+        }
+    }
+
+    /**
+     * 暂停前端 dev server 的文件监听（计数标记，支持并发操作）
+     */
+    protected function pauseFrontendWatch(): void
+    {
+        foreach ($this->getFrontendWatchPauseFiles() as $flag) {
+            $state = $this->readWatchPauseState($flag);
+            $count = $state['expires_at'] > time() ? $state['count'] : 0;
+            $this->writeWatchPauseState($flag, $count + 1);
+        }
+    }
+
+    /**
+     * 安装/卸载过程中续租哨兵，避免长任务被前端当成陈旧标记
+     */
+    protected function renewFrontendWatch(): void
+    {
+        $now = time();
+        foreach ($this->getFrontendWatchPauseFiles() as $flag) {
+            $state = $this->readWatchPauseState($flag);
+            if ($state['count'] <= 0) {
+                continue;
+            }
+            if (($state['expires_at'] - $now) > self::WATCH_PAUSE_RENEW_THRESHOLD) {
+                continue;
+            }
+            $this->writeWatchPauseState($flag, $state['count']);
+        }
+    }
+
+    /**
+     * 恢复前端 dev server 的文件监听（多次 pause 需对应多次 resume）
+     */
+    protected function resumeFrontendWatch(): void
+    {
+        foreach ($this->getFrontendWatchPauseFiles() as $flag) {
+            $state = $this->readWatchPauseState($flag);
+            $count = max(0, $state['count']);
+            if ($count <= 1) {
+                @unlink($flag);
+                continue;
+            }
+            $this->writeWatchPauseState($flag, $count - 1);
+        }
+    }
+
+    /**
      * 获取插件配置（兼容 ConfigTrait）
      *
      * @param string $code 插件编码

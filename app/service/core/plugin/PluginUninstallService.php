@@ -88,6 +88,7 @@ class PluginUninstallService extends PluginBaseService
             return;
         }
 
+        $this->pauseFrontendWatch();
         try {
             $version = $pluginConfig['version'] ?? '1.0.0';
 
@@ -154,6 +155,8 @@ class PluginUninstallService extends PluginBaseService
                 'file'      => $e->getFile(),
                 'line'      => $e->getLine(),
             ], $sessionUuid);
+        } finally {
+            $this->resumeFrontendWatch();
         }
     }
 
@@ -200,6 +203,7 @@ class PluginUninstallService extends PluginBaseService
             throw new \Exception("插件未提供 Install.php，无法进行删除");
         }
 
+        $this->pauseFrontendWatch();
         try {
             $version = $pluginConfig['version'] ?? '1.0.0';
 
@@ -216,6 +220,8 @@ class PluginUninstallService extends PluginBaseService
             $this->deletePluginRecord($code);
         } catch (\Throwable $e) {
             throw new \Exception('删除失败：' . $e->getMessage());
+        } finally {
+            $this->resumeFrontendWatch();
         }
     }
 

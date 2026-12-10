@@ -72,6 +72,7 @@ final class PluginInstallService extends PluginBaseService
             yield Sse::progress('检测到上次安装模板未完全落盘，重新部署模板', 0, ['plugin' => $code], $sessionUuid);
         }
 
+        $this->pauseFrontendWatch();
         try {
             yield Sse::progress(PluginInstallEvent::INSTALL_START->label(), 0, ['plugin' => $code], $sessionUuid);
 
@@ -195,6 +196,8 @@ final class PluginInstallService extends PluginBaseService
             $lastOutputAt = microtime(true);
             try {
                 while (true) {
+                    // 长安装过程持续续租，避免前端把哨兵当陈旧标记而恢复监听
+                    $this->renewFrontendWatch();
                     [$lines, $offset] = $this->readNewProgressLines($outputFile, $offset);
                     if ($lines !== []) {
                         foreach ($lines as $line) {
@@ -257,7 +260,6 @@ final class PluginInstallService extends PluginBaseService
             }
 
             yield Sse::completed(PluginInstallEvent::INSTALL_COMPLETED->label(), ['plugin' => $code], $sessionUuid);
-            Monitor::pause();
 
         } catch (PluginException $e) {
             yield Sse::error($e->getMessage(), [], $sessionUuid);
@@ -265,6 +267,9 @@ final class PluginInstallService extends PluginBaseService
         } catch (\Throwable $e) {
             yield Sse::error('安装失败：' . $e->getMessage(), [], $sessionUuid);
             return;
+        } finally {
+            Monitor::resume();
+            $this->resumeFrontendWatch();
         }
 
     }
