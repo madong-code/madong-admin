@@ -336,7 +336,7 @@ final class AuthController extends Crud
     /**
      * @throws \core\jwt\ex\JwtRefreshTokenExpiredException
      */
-    #[OA\Get(
+    #[OA\Post(
         path: '/system/auth/refresh-token',
         summary: '刷新Token',
         security: [['Bearer' => [], 'ApiKey' => []]],
