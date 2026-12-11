@@ -44,6 +44,11 @@ trait MenuTrait
             return;
         }
 
+        // 安装幂等：先清理本插件历史菜单残留（例如用户手动删除 installed.php 后重装），
+        // 避免 source=plugin:{plugin} 的菜单被重复插入；角色授权按 code 保留。
+        $roleBindings = $this->captureAdminMenuRoleBindings($this->pluginName);
+        $this->clearPluginMenus($this->pluginName);
+
         $files = scandir($menuDir);
         $this->output("📂 Menu files found: " . implode(', ', array_diff($files, ['.', '..'])));
 
@@ -51,6 +56,92 @@ trait MenuTrait
         $this->preloadSystemMenuCodes('web');
         $this->loadMenuFile($menuDir . '/admin.php', 'admin');
         $this->loadMenuFile($menuDir . '/web.php', 'web');
+
+        $this->restoreAdminMenuRoleBindings($roleBindings, $this->pluginName);
+    }
+
+    /**
+     * 备份本插件后台菜单的角色绑定（按 code 记录，清库重建后按新 id 恢复）
+     *
+     * @return array<int, array{role_id:int, code:string}>
+     */
+    protected function captureAdminMenuRoleBindings(string $plugin): array
+    {
+        $connection = $this->connection ?? null;
+        try {
+            $schema = Db::connection($connection)->getSchemaBuilder();
+            if (!$schema->hasTable('sys_role_menu') || !$schema->hasTable('sys_menu')) {
+                return [];
+            }
+
+            $rows = Db::connection($connection)
+                ->table('sys_role_menu')
+                ->join('sys_menu', 'sys_menu.id', '=', 'sys_role_menu.menu_id')
+                ->where('sys_menu.source', 'plugin:' . $plugin)
+                ->whereNotNull('sys_menu.code')
+                ->select(['sys_role_menu.role_id', 'sys_menu.code'])
+                ->get()
+                ->toArray();
+
+            $bindings = [];
+            foreach ($rows as $row) {
+                $bindings[] = [
+                    'role_id' => (int) $row->role_id,
+                    'code'    => (string) $row->code,
+                ];
+            }
+            return $bindings;
+        } catch (\Throwable $e) {
+            $this->output("  ⚠️ Failed to capture menu role bindings: {$e->getMessage()}");
+            return [];
+        }
+    }
+
+    /**
+     * 按 code 恢复后台菜单的角色绑定（新菜单 id 已变化）
+     *
+     * @param array<int, array{role_id:int, code:string}> $bindings
+     */
+    protected function restoreAdminMenuRoleBindings(array $bindings, string $plugin): void
+    {
+        if (!$bindings) {
+            return;
+        }
+
+        $connection = $this->connection ?? null;
+        try {
+            $menus = Db::connection($connection)
+                ->table('sys_menu')
+                ->where('source', 'plugin:' . $plugin)
+                ->whereNotNull('code')
+                ->select(['id', 'code'])
+                ->get()
+                ->toArray();
+
+            $codeToId = [];
+            foreach ($menus as $menu) {
+                $codeToId[(string) $menu->code] = (int) $menu->id;
+            }
+
+            foreach ($bindings as $binding) {
+                $menuId = $codeToId[$binding['code']] ?? 0;
+                if ($menuId === 0) {
+                    continue;
+                }
+                $exists = Db::connection($connection)
+                    ->table('sys_role_menu')
+                    ->where('role_id', $binding['role_id'])
+                    ->where('menu_id', $menuId)
+                    ->exists();
+                if (!$exists) {
+                    Db::connection($connection)
+                        ->table('sys_role_menu')
+                        ->insert(['role_id' => $binding['role_id'], 'menu_id' => $menuId]);
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->output("  ⚠️ Failed to restore menu role bindings: {$e->getMessage()}");
+        }
     }
 
     /**
