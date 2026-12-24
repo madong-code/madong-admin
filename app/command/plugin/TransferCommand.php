@@ -113,6 +113,9 @@ class TransferCommand extends BaseCommand
     /** info.php 声明的额外前端端点（端点名 => 项目内路径前缀） */
     private array $extraEndpoints = [];
 
+    /** info.php 声明的独立前端模板（端点名 => 项目内模板路径，如 ai-client => template/ai-client） */
+    private array $standaloneEndpoints = [];
+
     /** 插件内模板资源根（info.php resource.template，缺省 template） */
     private string $resourceBase = 'template';
 
@@ -226,6 +229,7 @@ class TransferCommand extends BaseCommand
     private function loadExtraEndpoints(SymfonyStyle $io, string $pluginName): void
     {
         $this->extraEndpoints = [];
+        $this->standaloneEndpoints = [];
         $this->resourceBase = 'template';
 
         $infoFile = $this->backendDir . '/config/info.php';
@@ -245,9 +249,29 @@ class TransferCommand extends BaseCommand
             $this->resourceBase = rtrim($resourceBase, '/\\');
         }
 
+        // 独立前端模板声明（桌面端壳等独立工程目录；与 Install.php 同构）
+        $standalone = $loaded['standalone_templates'] ?? [];
+        if (is_array($standalone)) {
+            foreach ($standalone as $endpoint => $targetPath) {
+                if (!is_string($endpoint) || !preg_match('/^[A-Za-z0-9_-]+$/', $endpoint)) {
+                    $io->warning(sprintf('Invalid endpoint name in info.php standalone_templates, skipped: %s', var_export($endpoint, true)));
+                    continue;
+                }
+                if (!is_string($targetPath) || $targetPath === '') {
+                    continue;
+                }
+                $targetPath = trim(str_replace('\\', '/', $targetPath), '/');
+                if ($targetPath === '' || str_contains($targetPath, '..') || preg_match('#^[A-Za-z]:#', $targetPath)) {
+                    $io->warning(sprintf('Unsafe path for standalone endpoint "%s" in info.php, skipped: %s', $endpoint, $targetPath));
+                    continue;
+                }
+                $this->standaloneEndpoints[$endpoint] = $targetPath;
+            }
+        }
+
         // 额外端点声明
         $declared = $loaded['template'] ?? null;
-        if ($declared === null) {
+        if ($declared === null || $declared === []) {
             return;
         }
         if (!is_array($declared)) {
@@ -347,6 +371,18 @@ class TransferCommand extends BaseCommand
             $io->newLine();
         }
 
+        // 5. 独立前端模板：download/resource/{resourceBase}/{endpoint} → projectRoot/{targetPath}
+        foreach ($this->standaloneEndpoints as $endpoint => $targetPath) {
+            $source = $this->sourceDir . '/resource/' . $this->resourceBase . '/' . $endpoint;
+            if (is_dir($source)) {
+                $target = $this->projectRoot . '/' . $targetPath;
+                $this->copyDirectory($io, $source, $target, ucfirst($endpoint) . ' standalone');
+            } else {
+                $io->warning(sprintf('No %s standalone template in download, skipped: %s', $endpoint, $source));
+            }
+            $io->newLine();
+        }
+
         // 结果汇总
         $this->printSummary($io);
 
@@ -384,6 +420,17 @@ class TransferCommand extends BaseCommand
             if (!is_dir($resourceDir)) {
                 $io->warning(sprintf(
                     'Extra endpoint "%s" resource missing in plugin repo: %s — run "madong-plugin:transfer %s resource" first, otherwise the package cannot deploy this endpoint.',
+                    $endpoint,
+                    $resourceDir,
+                    $pluginName
+                ));
+            }
+        }
+        foreach ($this->standaloneEndpoints as $endpoint => $targetPath) {
+            $resourceDir = $this->backendDir . '/resource/' . $this->resourceBase . '/' . $endpoint;
+            if (!is_dir($resourceDir)) {
+                $io->warning(sprintf(
+                    'Standalone endpoint "%s" resource missing in plugin repo: %s — run "madong-plugin:transfer %s resource" first.',
                     $endpoint,
                     $resourceDir,
                     $pluginName
@@ -464,6 +511,25 @@ class TransferCommand extends BaseCommand
             $io->newLine();
         }
 
+        // 4. 独立前端模板：项目内模板路径 → 插件 resource/{resourceBase}/{endpoint}
+        foreach ($this->standaloneEndpoints as $endpoint => $targetPath) {
+            $source = $this->projectRoot . '/' . $targetPath;
+            if (is_dir($source)) {
+                $this->copyDirectory(
+                    $io,
+                    $source,
+                    $this->backendDir . '/resource/' . $this->resourceBase . '/' . $endpoint,
+                    ucfirst($endpoint) . ' standalone → plugin resource',
+                    clean: true,
+                    excludeDirs: ['node_modules', 'dist', 'release', 'out', '.nuxt', '.output']
+                );
+                $hasAny = true;
+            } else {
+                $io->warning(sprintf('No %s standalone template in project, skipped: %s', $endpoint, $source));
+            }
+            $io->newLine();
+        }
+
         if (!$hasAny) {
             return $this->outputError($io, sprintf('No frontend plugin directories found for plugin: %s', $pluginName));
         }
@@ -494,7 +560,7 @@ class TransferCommand extends BaseCommand
      *
      * @param bool $clean 是否先清理目标目录再拷贝（避免残留旧文件）
      */
-    private function copyDirectory(SymfonyStyle $io, string $source, string $dest, string $label, bool $clean = false): void
+    private function copyDirectory(SymfonyStyle $io, string $source, string $dest, string $label, bool $clean = false, array $excludeDirs = []): void
     {
         if (!is_dir($source)) {
             return;
@@ -507,7 +573,7 @@ class TransferCommand extends BaseCommand
         }
 
         // 统计文件数
-        $fileCount = $this->countFiles($source);
+        $fileCount = $this->countFiles($source, $excludeDirs);
 
         $io->writeln(sprintf('  <info>↻</info> %s', $label));
         $io->writeln(sprintf('    <comment>From:</comment> %s', $source));
@@ -519,12 +585,16 @@ class TransferCommand extends BaseCommand
             mkdir($dest, 0755, true);
         }
 
-        // 逐个拷贝（跳过 .git 目录）
+        // 逐个拷贝（跳过 .git 与排除目录）
         $source = rtrim($source, '/\\');
         $iterator = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($source, \RecursiveDirectoryIterator::SKIP_DOTS),
             \RecursiveIteratorIterator::SELF_FIRST
         );
+        $excludeDirs = array_values(array_filter(array_map(
+            static fn ($d) => trim(str_replace('\\', '/', (string) $d), '/'),
+            $excludeDirs
+        ), static fn ($d) => $d !== ''));
 
         $copied = 0;
         foreach ($iterator as $item) {
@@ -534,6 +604,18 @@ class TransferCommand extends BaseCommand
             // 跳过 .git 目录及其内部所有文件
             if (str_starts_with($relativePath, '.git/') || $relativePath === '.git') {
                 continue;
+            }
+            if ($excludeDirs !== []) {
+                $skip = false;
+                foreach ($excludeDirs as $ex) {
+                    if ($relativePath === $ex || str_starts_with($relativePath, $ex . '/')) {
+                        $skip = true;
+                        break;
+                    }
+                }
+                if ($skip) {
+                    continue;
+                }
             }
 
             $targetPath = $dest . '/' . $relativePath;
@@ -579,20 +661,40 @@ class TransferCommand extends BaseCommand
     /**
      * 统计目录下文件数
      */
-    private function countFiles(string $dir): int
+    private function countFiles(string $dir, array $excludeDirs = []): int
     {
         if (!is_dir($dir)) {
             return 0;
         }
 
+        $excludeDirs = array_values(array_filter(array_map(
+            static fn ($d) => trim(str_replace('\\', '/', (string) $d), '/'),
+            $excludeDirs
+        ), static fn ($d) => $d !== ''));
+        $root = rtrim(str_replace('\\', '/', $dir), '/');
         $count = 0;
         $iterator = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($dir, \RecursiveDirectoryIterator::SKIP_DOTS)
         );
         foreach ($iterator as $item) {
-            if ($item->isFile()) {
-                $count++;
+            if (!$item->isFile()) {
+                continue;
             }
+            if ($excludeDirs !== []) {
+                $path = str_replace('\\', '/', $item->getPathname());
+                $rel = str_starts_with($path, $root . '/') ? substr($path, strlen($root) + 1) : $path;
+                $skip = false;
+                foreach ($excludeDirs as $ex) {
+                    if ($rel === $ex || str_starts_with($rel, $ex . '/')) {
+                        $skip = true;
+                        break;
+                    }
+                }
+                if ($skip) {
+                    continue;
+                }
+            }
+            $count++;
         }
         return $count;
     }
@@ -611,6 +713,9 @@ class TransferCommand extends BaseCommand
         // 额外端点按声明路径展示
         foreach ($this->extraEndpoints as $endpoint => $pathBase) {
             $summary[] = [ucfirst($endpoint) . ' FE', $this->projectRoot . '/' . $pathBase];
+        }
+        foreach ($this->standaloneEndpoints as $endpoint => $targetPath) {
+            $summary[] = [ucfirst($endpoint) . ' Standalone', $this->projectRoot . '/' . $targetPath];
         }
 
         $rows = [];
