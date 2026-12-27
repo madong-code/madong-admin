@@ -33,6 +33,16 @@ class Lang implements MiddlewareInterface
      */
     public function process(Request $request, callable $handler): Response
     {
+        // 同域静态资源与页面无需会话语言，跳过 session() 避免写 PHPSID 破坏缓存
+        $path = trim($request->path(), '/');
+        $segments = explode('/', $path);
+        if (
+            in_array($segments[0], ['admin', 'web', 'install', 'static', 'upload'], true)
+            || in_array($path, ['', 'logo.png', 'favicon.ico'], true)
+        ) {
+            return $handler($request);
+        }
+
         $lang       = $request->header('Accept-Language', config('app.lang'));
         $langPrefix = substr($lang, 0, 2);
         if (array_key_exists($langPrefix, self::LANG_MAP)) {

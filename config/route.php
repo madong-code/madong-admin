@@ -15,6 +15,7 @@ use support\Request;
 use Webman\Route;
 use app\middleware\CheckInstallMiddleware;
 use app\middleware\FileAccessMiddleware;
+use support\StaticResponse;
 
 /**
  * 后台模块路由
@@ -29,14 +30,12 @@ require_once app_path('api/config/route.php');
 
 
 // 安装页面
-Route::get('/install', function () {
+Route::get('/install', function (Request $request) {
     $file = public_path() . '/install/index.html';
     if (!file_exists($file)) {
         return response('File not found', 404);
     }
-    return response(file_get_contents($file), 200, [
-        'Content-Type' => 'text/html',
-    ]);
+    return StaticResponse::send($request, $file);
 });
 
 // 站点首页：前端首页（web）已发布时跳转前端，未发布时回退后台管理
@@ -48,14 +47,12 @@ Route::get('/', function () {
 })->middleware(CheckInstallMiddleware::class);
 
 // 后台管理
-Route::get('/admin', function () {
+Route::get('/admin', function (Request $request) {
     $file = public_path() . '/admin/index.html';
     if (!file_exists($file)) {
         return response('File not found', 404);
     }
-    return response(file_get_contents($file), 200, [
-        'Content-Type' => 'text/html',
-    ]);
+    return StaticResponse::send($request, $file);
 })->middleware(CheckInstallMiddleware::class);
 
 
@@ -76,9 +73,7 @@ Route::any('/admin/[{path:.+}]', function (Request $request, $path = '') {
         if (!is_file($file)) {
             return response('<h1>404 Not Found</h1>', 404);
         }
-        return response(file_get_contents($file), 200, [
-            'Content-Type' => 'text/html',
-        ]);
+        return StaticResponse::send($request, $file);
     }
     // 文件
     $file = "$admin_path/$path";
@@ -86,9 +81,7 @@ Route::any('/admin/[{path:.+}]', function (Request $request, $path = '') {
         // 对于SPA应用，如果文件不存在，返回index.html让前端路由处理
         $index_file = "$admin_path/index.html";
         if (is_file($index_file)) {
-            return response(file_get_contents($index_file), 200, [
-                'Content-Type' => 'text/html',
-            ]);
+            return StaticResponse::send($request, $index_file);
         }
         return response('<h1>404 Not Found</h1>', 404);
     }
@@ -96,13 +89,9 @@ Route::any('/admin/[{path:.+}]', function (Request $request, $path = '') {
     $acceptEncoding = strtolower($request->header('accept-encoding', ''));
     $gzFile = $file . '.gz';
     if (str_contains($acceptEncoding, 'gzip') && is_file($gzFile)) {
-        $response = response('')->withFile($gzFile);
-        $response->header('Content-Type', $response->getMimeType(pathinfo($file, PATHINFO_EXTENSION)));
-        $response->header('Content-Encoding', 'gzip');
-        $response->header('Vary', 'Accept-Encoding');
-        return $response;
+        return StaticResponse::send($request, $gzFile, true);
     }
-    return response('')->withFile($file);
+    return StaticResponse::send($request, $file);
 });
 
 Route::any('/install/[{path:.+}]', function (Request $request, $path = '') {
@@ -116,7 +105,7 @@ Route::any('/install/[{path:.+}]', function (Request $request, $path = '') {
     if (!is_file($file)) {
         return response('<h1>404 Not Found</h1>', 404);
     }
-    return response('')->withFile($file);
+    return StaticResponse::send($request, $file);
 });
 
 Route::any('/web/[{path:.+}]', function (Request $request, $path = '') {
@@ -131,35 +120,29 @@ Route::any('/web/[{path:.+}]', function (Request $request, $path = '') {
         // 对于SPA应用，如果文件不存在，返回index.html让前端路由处理
         $index_file = "$web_path/index.html";
         if (is_file($index_file)) {
-            return response(file_get_contents($index_file), 200, [
-                'Content-Type' => 'text/html',
-            ]);
+            return StaticResponse::send($request, $index_file);
         }
         return response('<h1>404 Not Found</h1>', 404);
     }
-    return response('')->withFile($file);
+    return StaticResponse::send($request, $file);
 });
 
 // 移动端
-Route::get('/mobile', function () {
+Route::get('/mobile', function (Request $request) {
     $file = public_path() . '/mobile/index.html';
     if (!file_exists($file)) {
         return response('File not found', 404);
     }
-    return response(file_get_contents($file), 200, [
-        'Content-Type' => 'text/html',
-    ]);
+    return StaticResponse::send($request, $file);
 })->middleware(CheckInstallMiddleware::class);
 
 // PC端
-Route::get('/web', function () {
+Route::get('/web', function (Request $request) {
     $file = public_path() . '/web/index.html';
     if (!file_exists($file)) {
         return response('File not found', 404);
     }
-    return response(file_get_contents($file), 200, [
-        'Content-Type' => 'text/html',
-    ]);
+    return StaticResponse::send($request, $file);
 })->middleware(CheckInstallMiddleware::class);
 
 /**
@@ -178,7 +161,7 @@ Route::any('/static/[{path:.+}]', function (Request $request, $path = '') {
     if (!is_file($file)) {
         return response('<h1>404 Not Found</h1>', 404);
     }
-    return response('')->withFile($file);
+    return StaticResponse::send($request, $file);
 });
 
 /**
@@ -208,19 +191,19 @@ Route::any('/upload/[{path:.+}]', function (Request $request, $path = '') {
  * 显式列出已知文件，避免万能匹配导致路由冲突
  * 根目录不存在时，回退到安装包内的 logo
  */
-Route::get('/logo.png', function () {
+Route::get('/logo.png', function (Request $request) {
     $file = public_path() . '/logo.png';
     if (!is_file($file)) {
         return response('', 404);
     }
-    return response('')->withFile($file);
+    return StaticResponse::send($request, $file);
 });
-Route::get('/favicon.ico', function () {
+Route::get('/favicon.ico', function (Request $request) {
     $file = public_path() . '/favicon.ico';
     if (!is_file($file)) {
         return response('', 404);
     }
-    return response('')->withFile($file);
+    return StaticResponse::send($request, $file);
 });
 
 /**
