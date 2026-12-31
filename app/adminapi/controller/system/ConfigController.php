@@ -24,6 +24,7 @@ use app\adminapi\schema\request\system\ConfigValueRequest;
 use app\service\admin\system\config\ConfigService;
 use app\service\admin\system\config\ConfigTestService;
 use core\foundation\tool\Json;
+use core\infrastructure\config\PublicConfigPolicy;
 use madong\swagger\annotation\response\SimpleResponse;
 use madong\swagger\attribute\AllowAnonymous;
 use madong\swagger\attribute\Permission;
@@ -51,7 +52,6 @@ final class ConfigController extends Crud
             SchemaConstants::X_SCHEMA_REQUEST => ConfigGroupQueryRequest::class,
         ]
     )]
-    #[AllowAnonymous(requireToken: false, requirePermission: false)]
     #[SimpleResponse(schema: [], example: '{"site_open": "1","site_url": "http://127.0.0.1:8001","site_name": "madong-admin","site_logo": "https://madong.tech/assets/images/logo.svg","site_network_security": "2024042441号-2","site_description": "快速开发框架","site_record_no": "2024042442","site_icp_url": "https://beian.miit.gov.cn/","site_network_security_url": ""}')]
     public function getByGroup(Request $request, string $group_code): \support\Response
     {
@@ -109,6 +109,13 @@ final class ConfigController extends Crud
                 $options['with_upload_info'] = true;
             }
             $result = $this->service->config($code, [], $options);
+            // 匿名访问仅允许公开品牌配置，且只返回公开字段；伪造/过期 token 不会被视为已认证
+            if (!PublicConfigPolicy::isAuthenticated()) {
+                if (!PublicConfigPolicy::isAdminPublicCode($code)) {
+                    return Json::fail('请先登录', [], 401);
+                }
+                $result = PublicConfigPolicy::filterPublicConfig($result, $code);
+            }
             return Json::success('操作成功', $result);
         } catch (\Exception $e) {
             return Json::fail($e->getMessage());

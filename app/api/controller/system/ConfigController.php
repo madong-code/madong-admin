@@ -20,6 +20,7 @@ use app\api\schema\request\system\ConfigQueryRequest;
 use app\api\schema\request\system\ConfigValueRequest;
 use app\service\api\system\ConfigService;
 use core\foundation\tool\Json;
+use core\infrastructure\config\PublicConfigPolicy;
 use madong\swagger\annotation\response\SimpleResponse;
 use madong\swagger\attribute\AllowAnonymous;
 use OpenApi\Attributes as OA;
@@ -73,6 +74,13 @@ final class ConfigController extends Base
                 $options['with_upload_info'] = true;
             }
             $result = $this->service->config($code, [], $options);
+            // 匿名访问仅限公开站点/品牌配置且只返回公开字段，杜绝云存储/OAuth/支付凭据泄露
+            if (!PublicConfigPolicy::isAuthenticated()) {
+                if (!PublicConfigPolicy::isApiPublicCode($code)) {
+                    return Json::fail('请先登录', [], 401);
+                }
+                $result = PublicConfigPolicy::filterPublicConfig($result, $code);
+            }
             return Json::success('操作成功', $result);
         } catch (\Exception $e) {
             return Json::fail($e->getMessage());
@@ -115,6 +123,12 @@ final class ConfigController extends Base
             $options   = ['search_groups' => ['default']];
             if (!empty($groupCode)) {
                 array_unshift($options['search_groups'], $groupCode);
+            }
+            if (
+                !PublicConfigPolicy::isAuthenticated()
+                && (!PublicConfigPolicy::isApiPublicCode($code) || !PublicConfigPolicy::isApiPublicKey($code, (string) $key))
+            ) {
+                return Json::fail('请先登录', [], 401);
             }
             $result = $this->service->getValue($code, $key, null, $options);
             return Json::success('操作成功', $result);
@@ -179,9 +193,11 @@ final class ConfigController extends Base
         schema: new OA\Schema(type: "boolean", default: false),
     )]
     #[SimpleResponse(schema: [], example: '{"site": {"site_name": "网站名称"}, "oss": {"accessKeyId": "xxx"}}')]
-    #[AllowAnonymous(requireToken: false, requirePermission: false, description: '公共接口')]
     public function getAllGrouped(Request $request): \support\Response
     {
+        if (!PublicConfigPolicy::isAuthenticated()) {
+            return Json::fail('请先登录', [], 401);
+        }
         try {
             $options = [
                 'enabled_only'  => $request->input('enabled_only', true),
@@ -240,9 +256,11 @@ final class ConfigController extends Base
         schema: new OA\Schema(type: "boolean", default: false),
     )]
     #[SimpleResponse(schema: [], example: '{"site_name": "官网", "site_logo": "/logo.png"}')]
-    #[AllowAnonymous(requireToken: false, requirePermission: false, description: '公共接口')]
     public function getByGroup(Request $request, string $groupCode): \support\Response
     {
+        if (!PublicConfigPolicy::isAuthenticated()) {
+            return Json::fail('请先登录', [], 401);
+        }
         try {
             if (empty($groupCode)) {
                 return Json::fail('配置分组编码不能为空');
