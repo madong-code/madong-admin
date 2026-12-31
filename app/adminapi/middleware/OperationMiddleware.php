@@ -47,6 +47,12 @@ final class OperationMiddleware implements MiddlewareInterface
 
         $response = $handler($request);
 
+        // 清理操作日志本身不再写回新的操作日志：否则批量删除 N 条会再插入 1 条，
+        // 页面净少 N-1 条（删 2 条看似只删 1 条，单行删除看似无效）
+        if ($this->isOperateLogCleanup($request)) {
+            return $response;
+        }
+
         // 操作日志属于旁路逻辑：业务响应已生成，日志构建/落库的任何异常都不允许
         // 替换掉业务响应（否则会出现"业务已成功提交、前端却收到失败"的假失败）
         try {
@@ -84,6 +90,17 @@ final class OperationMiddleware implements MiddlewareInterface
         }
 
         return $response;
+    }
+
+    private function isOperateLogCleanup(Request $request): bool
+    {
+        if ($request->method() !== 'DELETE') {
+            return false;
+        }
+        $path = '/' . trim($request->path(), '/');
+        return $path === '/adminapi/ops/operate-log'
+            || str_starts_with($path, '/adminapi/ops/operate-log/')
+            || str_starts_with($path, '/adminapi/logs/operate/');
     }
 
     private function extractOaData(array $oaAnnotations): array

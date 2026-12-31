@@ -33,13 +33,13 @@ final class ServerMonitorTool
     #[McpTool(
         name: 'server_monitor',
         title: 'Server Monitor',
-        description: '查询 madong 服务器资源信息：disk 磁盘 / cpu 处理器 / memory 内存 / redis 连接与命中率（不含键数据）/ php 运行环境，overview 汇总概要。',
+        description: '查询 madong 服务器资源信息：disk 磁盘 / cpu 处理器 / memory 内存 / redis 连接与命中率（不含键数据）/ environment 静态环境配置 / dynamic 动态运行态，overview 汇总概要。',
         inputSchema: [
             'type' => 'object',
             'properties' => [
                 'section' => [
                     'type' => 'string',
-                    'enum' => ['overview', 'disk', 'cpu', 'memory', 'redis', 'php'],
+                    'enum' => ['overview', 'disk', 'cpu', 'memory', 'redis', 'environment', 'dynamic'],
                     'default' => 'overview',
                     'description' => '信息分区',
                 ],
@@ -52,17 +52,19 @@ final class ServerMonitorTool
         $monitor = new ServerMonitor();
 
         return match ($section) {
-            'disk'   => $this->wrap('disk', fn (): array => $monitor->getDiskInfo()),
-            'cpu'    => $this->wrap('cpu', fn (): array => $monitor->getCpuInfo()),
-            'memory' => $this->wrap('memory', fn (): array => $monitor->getMemoryInfo()),
-            'php'    => $this->wrap('php', fn (): array => $monitor->getPhpInfo()),
-            'redis'  => $this->wrap('redis', fn (): array => $this->redisInfo()),
-            default  => [
-                'php'    => $this->wrap('php', fn (): array => $monitor->getPhpInfo()),
-                'memory' => $this->wrap('memory', fn (): array => $monitor->getMemoryInfo()),
-                'cpu'    => $this->wrap('cpu', fn (): array => $monitor->getCpuInfo()),
-                'disk'   => $this->wrap('disk', fn (): array => $monitor->getDiskInfo()),
-                'redis'  => $this->wrap('redis', fn (): array => $this->redisInfo()),
+            'disk'        => $this->wrap('disk', fn (): array => $monitor->getDiskInfo()),
+            'cpu'         => $this->wrap('cpu', fn (): array => $monitor->getCpuInfo()),
+            'memory'      => $this->wrap('memory', fn (): array => $monitor->getMemoryInfo()),
+            'environment' => $this->wrap('environment', fn (): array => $monitor->getEnvironmentConfig()),
+            'dynamic'     => $this->wrap('dynamic', fn (): array => $monitor->getDynamicConfig()),
+            'redis'       => $this->wrap('redis', fn (): array => $this->redisInfo()),
+            default       => [
+                'environment' => $this->wrap('environment', fn (): array => $monitor->getEnvironmentConfig()),
+                'dynamic'     => $this->wrap('dynamic', fn (): array => $monitor->getDynamicConfig()),
+                'memory'      => $this->wrap('memory', fn (): array => $monitor->getMemoryInfo()),
+                'cpu'         => $this->wrap('cpu', fn (): array => $monitor->getCpuInfo()),
+                'disk'        => $this->wrap('disk', fn (): array => $monitor->getDiskInfo()),
+                'redis'       => $this->wrap('redis', fn (): array => $this->redisInfo()),
             ],
         };
     }

@@ -45,10 +45,11 @@ final class ServerController extends Crud
             /** @var ServerMonitor $service */
             $service    = Container::get(ServerMonitor::class);
             $serverInfo = [
-                'cpu'    => $service->getCpuInfo(),
-                'memory' => $service->getMemoryInfo(),
-                'disk'   => $service->getDiskInfo(),
-                'php'    => $service->getPhpInfo(),
+                'cpu'         => $service->getCpuInfo(),
+                'memory'      => $service->getMemoryInfo(),
+                'disk'        => $service->getDiskInfo(),
+                'environment' => $service->getEnvironmentConfig(),
+                'dynamic'     => $service->getDynamicConfig(),
             ];
 
             return Json::success('ok', $serverInfo);

@@ -164,7 +164,8 @@ class ServerMonitor
                 $result['available_memory'] = 0;
                 $result['used_memory']      = 0;
             }
-            $result['php_memory_usage'] = round(memory_get_usage(true) / 1024 / 1024, 2); // PHP 使用内存（MB）
+            $result['process_memory_usage'] = round(memory_get_usage(true) / 1024 / 1024, 2); // 进程使用内存（MB）
+            $result['php_memory_usage']     = $result['process_memory_usage']; // 兼容旧的 PHP 字段
         } else {
             // Linux 系统
             $memInfo      = shell_exec('cat /proc/meminfo');
@@ -185,7 +186,8 @@ class ServerMonitor
             $result['total_memory']     = sprintf('%.2f', $total / 1024 / 1024); // 总内存（GB）
             $result['available_memory'] = sprintf('%.2f', $available / 1024 / 1024); // 可用内存（GB）
             $result['used_memory']      = sprintf('%.2f', ($total - $available) / 1024 / 1024); // 使用内存（GB）
-            $result['php_memory_usage'] = round(memory_get_usage(true) / 1024 / 1024, 2); // PHP 使用内存（MB）
+            $result['process_memory_usage'] = round(memory_get_usage(true) / 1024 / 1024, 2); // 进程使用内存（MB）
+            $result['php_memory_usage']     = $result['process_memory_usage']; // 兼容旧的 PHP 字段
         }
         // 计算内存使用率
         $result['memory_usage_rate'] = $result['total_memory'] > 0
@@ -227,24 +229,54 @@ class ServerMonitor
     }
 
     /**
-     * 获取PHP环境信息
+     * 获取静态环境配置
      *
-     * @return array
+     * @return array<int, array{name: string, value: string, tags?: array<int, string>}>
      */
-    public function getPhpInfo(): array
+    public function getEnvironmentConfig(): array
     {
+        $maxExecutionTime = ini_get('max_execution_time');
+        $extensions       = get_loaded_extensions();
+
         return [
-            'php_version'         => PHP_VERSION,
-            'os'                  => PHP_OS,
-            'project_path'        => BASE_PATH,
-            'memory_limit'        => ini_get('memory_limit'),
-            'max_execution_time'  => ini_get('max_execution_time'),
-            'error_reporting'     => ini_get('error_reporting'),
-            'display_errors'      => ini_get('display_errors'),
-            'upload_max_filesize' => ini_get('upload_max_filesize'),
-            'post_max_size'       => ini_get('post_max_size'),
-            'extension_dir'       => ini_get('extension_dir'),
-            'loaded_extensions'   => implode(', ', get_loaded_extensions()),
+            ['name' => '运行环境', 'value' => 'PHP'],
+            ['name' => 'PHP版本', 'value' => PHP_VERSION],
+            ['name' => '操作系统', 'value' => PHP_OS],
+            ['name' => '运行模式', 'value' => PHP_SAPI],
+            ['name' => '项目路径', 'value' => BASE_PATH],
+            ['name' => '调试模式', 'value' => config('app.debug', false) ? '开启' : '关闭'],
+            ['name' => '默认时区', 'value' => date_default_timezone_get()],
+            ['name' => '内存限制', 'value' => (string) ini_get('memory_limit')],
+            ['name' => '最大执行时间', 'value' => $maxExecutionTime === '0' ? '无限制' : $maxExecutionTime . '秒'],
+            ['name' => '错误报告', 'value' => (string) ini_get('error_reporting')],
+            ['name' => '显示错误', 'value' => (string) ini_get('display_errors')],
+            ['name' => '上传限制', 'value' => (string) ini_get('upload_max_filesize')],
+            ['name' => 'POST大小', 'value' => (string) ini_get('post_max_size')],
+            ['name' => '扩展目录', 'value' => (string) ini_get('extension_dir')],
+            [
+                'name'  => '已加载扩展',
+                'value' => implode(', ', $extensions),
+                'tags'  => array_values(array_map('strval', $extensions)),
+            ],
+        ];
+    }
+
+    /**
+     * 获取动态运行态配置
+     *
+     * @return array<int, array{name: string, value: string}>
+     */
+    public function getDynamicConfig(): array
+    {
+        $requestTime = (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true));
+
+        return [
+            ['name' => '进程ID', 'value' => (string) getmypid()],
+            ['name' => '进程内存占用', 'value' => $this->formatBytes(memory_get_usage(true))],
+            ['name' => '当前内存占用', 'value' => $this->formatBytes(memory_get_usage())],
+            ['name' => '峰值内存占用', 'value' => $this->formatBytes(memory_get_peak_usage(true))],
+            ['name' => '请求耗时', 'value' => sprintf('%.2f ms', (microtime(true) - $requestTime) * 1000)],
+            ['name' => '请求时间', 'value' => date('Y-m-d H:i:s', (int) ($_SERVER['REQUEST_TIME'] ?? time()))],
         ];
     }
 
